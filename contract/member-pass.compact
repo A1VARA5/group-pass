@@ -1,10 +1,11 @@
 // Group Pass: prove you belong, without saying who you are. Built on Member Pass.
 //
-// The organiser hands out one-time invites. An invite buys one membership.
+// Any of the three organisers hands out one-time invites. An invite buys one membership.
 // A member can check in once per event. Everyone sees that a member came,
-// nobody sees which one, not even the organiser.
+// nobody sees which one, not even an organiser.
 // Members can also vote. Votes are sealed until voting ends, and nobody sees who voted for what.
-// The organiser can remove a member, and every proof made before that stops working.
+// Two organisers together can remove a member, and every proof made before that stops working.
+// Two together can also replace the third, so one stolen link can't take the group.
 
 pragma language_version 0.29;
 
@@ -12,7 +13,11 @@ import CompactStandardLibrary;
 
 // ---- Public: everyone can read all of this ----
 
-export sealed ledger organiser: Bytes<32>;               // hash of the organiser's secret
+export struct Swap { leaving: Bytes<32>; coming: Bytes<32>; }
+
+export ledger organisers: Set<Bytes<32>>;                // always three, each the hash of one organiser's secret
+export ledger removals: Map<Bytes<32>, Bytes<32>>;       // used invite -> the organiser who asked to remove them
+export ledger swaps: Map<Swap, Bytes<32>>;               // who should replace whom -> the organiser who asked
 export ledger invites: Set<Bytes<32>>;                   // hashes of invites nobody has used yet
 export ledger members: HistoricMerkleTree<16, Bytes<32>>; // sealed envelopes, one per member, 65,536 at most
 export ledger seats: Map<Bytes<32>, Bytes<32>>;          // used invite -> the envelope that joined with it
@@ -34,8 +39,11 @@ witness memberSecret(): Bytes<32>;
 witness memberRandomness(): Bytes<32>;
 witness memberPath(envelope: Bytes<32>): MerkleTreePath<16, Bytes<32>>;
 
-constructor(organiserPublicKey: Bytes<32>) {
-  organiser = disclose(organiserPublicKey);
+constructor(first: Vector<3, Bytes<32>>) {
+  for (const key of first) {
+    organisers.insert(disclose(key));
+  }
+  assert(organisers.size() == 3, "It takes three different organisers");
 }
 
 // ---- Fingerprints. Each has its own label so none can stand in for another ----
@@ -72,8 +80,11 @@ export pure circuit sealFor(answer: Boolean, salt: Bytes<32>): Bytes<32> {
   return persistentCommit<Boolean>(answer, salt);
 }
 
-circuit onlyOrganiser(): [] {
-  assert(disclose(organiserKey(organiserSecret()) == organiser), "Only the organiser can do this");
+// Shows which of the three it was. Two different ones have to agree, so everyone has to be able to tell them apart.
+circuit anOrganiser(): Bytes<32> {
+  const key = disclose(organiserKey(organiserSecret()));
+  assert(organisers.member(key), "Only an organiser can do this");
+  return key;
 }
 
 // The path comes from the caller, so it is checked twice: it has to start at this envelope and end at our tree.
@@ -88,7 +99,7 @@ circuit pathOf(envelope: Bytes<32>): MerkleTreePath<16, Bytes<32>> {
 // ---- What people can do ----
 
 export circuit invite(hash: Bytes<32>): [] {
-  onlyOrganiser();
+  anOrganiser();
   assert(!invites.member(disclose(hash)), "This invite already exists");
   // A second person on the same invite would hide the first one from remove.
   assert(!seats.member(disclose(hash)), "Someone already joined with this invite");
@@ -96,7 +107,7 @@ export circuit invite(hash: Bytes<32>): [] {
 }
 
 export circuit openEvent(eventId: Bytes<32>): [] {
-  onlyOrganiser();
+  anOrganiser();
   assert(!checkIns.member(disclose(eventId)), "This event already exists");
   events.insert(disclose(eventId));
   checkIns.insertDefault(disclose(eventId));
@@ -112,10 +123,19 @@ export circuit join(): [] {
   seats.insert(used, envelope);
 }
 
+// The first organiser asks, a different one agrees by calling it too.
 export circuit remove(hash: Bytes<32>): [] {
-  onlyOrganiser();
+  const who = anOrganiser();
   const used = disclose(hash);
   assert(seats.member(used), "Nobody joined with this invite");
+  // Someone who asked and was replaced since then doesn't count any more.
+  if (!removals.member(used) || !organisers.member(removals.lookup(used))) {
+    removals.insert(used, who);
+    return;
+  }
+  assert(removals.lookup(used) != who, "You already asked. Another organiser has to agree");
+  removals.remove(used);
+
   const path = pathOf(seats.lookup(used));
   // Left or right at each level spells out the seat number. Same way as OpenZeppelin's AllowlistPrivate.
   const seat = fold((at: [Field, Field], step: MerkleTreePathEntry): [Field, Field] =>
@@ -125,6 +145,22 @@ export circuit remove(hash: Bytes<32>): [] {
   // After the line above, not before: it forgets every old tree except the one that is current right now.
   members.resetHistory();
   seats.remove(used);
+}
+
+// Same as remove: one asks, a different one agrees. Works for a stolen secret and for someone who steps down.
+export circuit swapOrganiser(leaving: Bytes<32>, coming: Bytes<32>): [] {
+  const who = anOrganiser();
+  const swap = disclose(Swap { leaving, coming });
+  assert(organisers.member(swap.leaving), "That is not an organiser");
+  assert(!organisers.member(swap.coming), "They are already an organiser");
+  if (!swaps.member(swap) || !organisers.member(swaps.lookup(swap))) {
+    swaps.insert(swap, who);
+    return;
+  }
+  assert(swaps.lookup(swap) != who, "You already asked. Another organiser has to agree");
+  swaps.remove(swap);
+  organisers.remove(swap.leaving);
+  organisers.insert(swap.coming);
 }
 
 export circuit checkIn(eventId: Bytes<32>): [] {
@@ -140,7 +176,7 @@ export circuit checkIn(eventId: Bytes<32>): [] {
 }
 
 export circuit openVote(voteId: Bytes<32>, ends: Uint<64>): [] {
-  onlyOrganiser();
+  anOrganiser();
   const id = disclose(voteId);
   const end = disclose(ends);
   assert(!votes.member(id), "This vote already exists");

@@ -19,7 +19,7 @@ const withIntent = (over: object) => tx({ intents: new Map([[1, intent(over)]]) 
 
 describe('what gets paid for', () => {
   it('all our calls, also when the name comes as bytes', () => {
-    for (const entryPoint of ['join', 'checkIn', 'invite', 'openEvent', 'remove', 'openVote', 'cast', 'count', new TextEncoder().encode('join')])
+    for (const entryPoint of ['join', 'checkIn', 'invite', 'openEvent', 'remove', 'openVote', 'cast', 'count', 'swapOrganiser', new TextEncoder().encode('join')])
       expect(check(withIntent({ actions: [call({ entryPoint })] }))).not.toThrow();
   });
 

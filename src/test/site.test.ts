@@ -37,7 +37,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
   const wallets: MidnightWalletProvider[] = [];
   const complaints: string[] = [];
   const pages: Page[] = [];
-  const organiserSecret = randomSecret();
+  const organiserSecret = randomSecret(), secondSecret = randomSecret(), thirdSecret = randomSecret();
 
   /** A new person: their own browser and their own empty wallet. */
   async function person(): Promise<Page> {
@@ -86,7 +86,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     payer = await startWallet(logger, env, { network: 'local', role: 'BOB', faucet: '', syncTimeoutMs: 600_000 });
     const d = await deployContract(buildProviders(payer, zkConfigPath, config, { dbName: 'midnight-level-db/site', storeName: 'site', password: PASSPHRASE }) as Ledger9ContractProviders<Contract>, {
       compiledContract: CompiledMemberPassContract, privateStateId: 'deployer',
-      initialPrivateState: createMemberPassPrivateState(), args: [pureCircuits.organiserKey(organiserSecret)],
+      initialPrivateState: createMemberPassPrivateState(), args: [[organiserSecret, secondSecret, thirdSecret].map((s) => pureCircuits.organiserKey(s))],
     }) as DeployedContract<Contract>;
     const contractAddress = d.deployTxData.public.contractAddress as string;
     server = createApp({
@@ -114,7 +114,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await shots(organiser, '1-first-visit');
 
     await enter(organiser, `#organiser=${Buffer.from(organiserSecret).toString('hex')}`);
-    await organiser.getByRole('heading', { name: 'You are the organiser' }).waitFor();
+    await organiser.getByRole('heading', { name: 'You are an organiser' }).waitFor();
     expect(new URL(organiser.url()).hash).toBe('');
     await organiser.getByLabel('New event').fill('Summer meetup');
     await organiser.getByRole('button', { name: 'Open event' }).click();
@@ -163,11 +163,29 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await organiser.getByText('Paste the whole invite link').waitFor();
     await organiser.getByLabel('Remove a member').fill(link);
     await organiser.getByRole('button', { name: 'Remove', exact: true }).click();
-    await organiser.getByText('They are no longer a member.').waitFor();
+    await organiser.getByText('Waiting for another organiser').waitFor();
+    const second = await person();
+    await enter(second, `#organiser=${Buffer.from(secondSecret).toString('hex')}`);
+    await second.getByRole('button', { name: /Agree to: Remove/ }).waitFor();
+    await shots(second, '8-asked');
+    await second.getByRole('button', { name: /Agree to: Remove/ }).click();
+    await second.getByText('They are no longer a member.').waitFor();
     const members = organiser.locator('dl div', { hasText: 'Members' }).locator('dd');
     await expect.poll(() => members.textContent(), { timeout: 60_000 }).toBe('0'); // who is in now, not who ever joined
     await shots(organiser, '5-removed');
     await member.getByRole('heading', { name: 'You are not a member yet' }).waitFor();
+
+    // The third organiser's link got around. The other two put someone new in that seat.
+    await member.getByText('Asked to become an organiser?').click();
+    await member.getByRole('button', { name: 'Make my organiser code' }).click();
+    const code = await member.getByLabel('Your organiser code').inputValue();
+    await second.getByLabel('Replace an organiser').selectOption(Buffer.from(pureCircuits.organiserKey(thirdSecret)).toString('hex'));
+    await second.getByLabel('Code of the new one').fill(code);
+    await second.getByRole('button', { name: 'Replace', exact: true }).click();
+    await organiser.getByRole('button', { name: /Agree to: Replace/ }).click();
+    await organiser.getByText('The new organiser is in.').waitFor();
+    await member.getByRole('heading', { name: 'You are an organiser' }).waitFor();
+    await shots(member, '9-new-organiser');
     expect(complaints).toEqual([]);
   });
 });

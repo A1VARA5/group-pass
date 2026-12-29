@@ -8,7 +8,8 @@ const name = (s: string) => new TextEncoder().encode(s.padEnd(32, '\0'));
 const PIZZA = name('Pizza?'), PARK = name('Move to the park?');
 const NOW = 1_800_000_000, CLOSES = BigInt(NOW + 3600), COUNTED = CLOSES + 172_800n;
 const organiserSecret = randomSecret();
-const ORGANISER = createMemberPassPrivateState({ organiserSecret });
+const ORGANISER = createMemberPassPrivateState({ organiserSecret }), SECOND = createMemberPassPrivateState({ organiserSecret: randomSecret() });
+const KEYS = [organiserSecret, SECOND.organiserSecret!, randomSecret()].map((s) => pureCircuits.organiserKey(s));
 const clock = (seconds: number | bigint) => vi.setSystemTime(Number(seconds) * 1000);
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); clock(NOW); });
 afterEach(() => { vi.useRealTimers(); });
@@ -16,7 +17,7 @@ afterEach(() => { vi.useRealTimers(); });
 const deploy = (changed: Partial<typeof witnesses> = {}) =>
   Sim.deploy({
     contract: new Contract({ ...witnesses, ...changed }), ledger, coinPublicKey: '01'.repeat(32),
-    privateState: ORGANISER as MemberPassPrivateState, args: [pureCircuits.organiserKey(organiserSecret)],
+    privateState: ORGANISER as MemberPassPrivateState, args: [KEYS],
   });
 type World = Awaited<ReturnType<typeof deploy>>;
 const instance = (sim: World) => Uint8Array.from(Buffer.from(sim.address, 'hex'));
@@ -80,7 +81,7 @@ describe('a vote', () => {
   it('someone removed after voting still has their vote counted', async () => {
     const { sim, members: [a] } = await start();
     await by(sim, a!).call('cast', PIZZA, true);
-    await by(sim, ORGANISER).call('remove', pureCircuits.inviteHash(a!.inviteCode!));
+    for (const o of [ORGANISER, SECOND]) await by(sim, o).call('remove', pureCircuits.inviteHash(a!.inviteCode!));
     clock(CLOSES);
     await by(sim, a!).call('count', PIZZA, true);
     expect(score(sim).yes).toBe(1n);
@@ -128,7 +129,7 @@ describe('cheating in a vote', () => {
     borrowed = pureCircuits.envelopeFor(a!.secret, a!.randomness);
     await expectRejects(() => by(sim, stranger).call('cast', PIZZA, true), 'This path belongs to someone else');
     borrowed = undefined;
-    await by(sim, ORGANISER).call('remove', pureCircuits.inviteHash(b!.inviteCode!));
+    for (const o of [ORGANISER, SECOND]) await by(sim, o).call('remove', pureCircuits.inviteHash(b!.inviteCode!));
     await expectRejects(() => by(sim, b!).call('cast', PIZZA, true), 'You are not a member');
     clock(CLOSES);
     await expectRejects(() => by(sim, stranger).call('count', PIZZA, true), 'There is no vote of yours to count');
@@ -136,7 +137,7 @@ describe('cheating in a vote', () => {
   });
   it('only the organiser opens votes, once, with an end that makes sense', async () => {
     const { sim, members: [a] } = await start();
-    await expectRejects(() => by(sim, { ...a!, organiserSecret: randomSecret() }).call('openVote', PARK, CLOSES), 'Only the organiser can do this');
+    await expectRejects(() => by(sim, { ...a!, organiserSecret: randomSecret() }).call('openVote', PARK, CLOSES), 'Only an organiser can do this');
     by(sim, ORGANISER);
     await expectRejects(() => sim.call('openVote', PIZZA, CLOSES + 99n), 'This vote already exists');
     await expectRejects(() => sim.call('openVote', PARK, BigInt(NOW)), 'That end is in the past');

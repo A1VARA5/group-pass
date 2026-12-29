@@ -1,0 +1,31 @@
+import { expect, it } from "vitest";
+import { keyFrom, requests, shortKey, whoAmI } from "./pass";
+import { createInitialPrivateState, pureCircuits, type Ledger } from "../midnight/contract";
+
+const b = (n: number) => new Uint8Array(32).fill(n);
+const secrets = [b(1), b(2), b(3)], keys = secrets.map((s) => pureCircuits.organiserKey(s));
+const same = (x: Uint8Array) => (y: Uint8Array) => x.join() === y.join();
+const record = (removals: [Uint8Array, Uint8Array][] = [], swaps: [{ leaving: Uint8Array; coming: Uint8Array }, Uint8Array][] = []) => ({
+  organisers: Object.assign([...keys], { member: (k: Uint8Array) => keys.some(same(k)) }),
+  removals, swaps, seats: { member: (h: Uint8Array) => h[0] === 9 },
+  members: { findPathForLeaf: () => undefined }, invites: { member: () => false },
+}) as unknown as Ledger;
+
+it("knows which organiser I am, also after moving to a new secret", () => {
+  const me = (state: object) => whoAmI(createInitialPrivateState(state), record()).organiser;
+  expect(me({ organiserSecret: secrets[1] })).toEqual(keys[1]);
+  expect(me({ organiserSecret: b(8), nextOrganiserSecret: secrets[2] })).toEqual(keys[2]);
+  expect(me({ organiserSecret: secrets[0], nextOrganiserSecret: b(8) })).toEqual(keys[0]);
+  expect(me({ organiserSecret: b(8) })).toBeUndefined();
+});
+it("shows what waits for a second yes, and hides what can't happen any more", () => {
+  const gone = pureCircuits.organiserKey(b(7)), coming = pureCircuits.organiserKey(b(6));
+  const l = record([[b(9), keys[0]!], [b(9), gone], [b(4), keys[0]!]], [[{ leaving: keys[2]!, coming }, keys[1]!], [{ leaving: gone, coming }, keys[1]!], [{ leaving: keys[0]!, coming: keys[1]! }, keys[2]!]]);
+  expect(requests(l)).toEqual([{ kind: "remove", invite: b(9), by: keys[0] }, { kind: "swap", leaving: keys[2], coming, by: keys[1] }]);
+});
+it("takes an organiser code and nothing else, above all not a secret link", () => {
+  const code = Array.from(keys[0]!, (x) => x.toString(16).padStart(2, "0")).join("");
+  expect(keyFrom(` ${code}\n`)).toEqual(keys[0]);
+  for (const bad of ["", "Anna", code.slice(1), `https://x.test/#organiser=${code}`]) expect(() => keyFrom(bad)).toThrow("Paste the whole organiser code");
+  expect(shortKey(keys[0]!)).toBe(code.slice(0, 8));
+});

@@ -1,5 +1,5 @@
 // Small rules the page needs. No network and no wallet in here.
-import { pureCircuits, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
+import { activeOrganiserSecret, pureCircuits, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
 
 export type Settings = { networkId: string; contractAddress: string };
 
@@ -45,13 +45,30 @@ export function inviteFrom(pasted: string): Uint8Array {
   return code;
 }
 
-export type Me = { member: boolean; organiser: boolean; inviteWorks: boolean };
+/** The public code of an organiser. A secret link must never pass for one. */
+export function keyFrom(pasted: string): Uint8Array {
+  const text = pasted.trim();
+  if (!/^[0-9a-f]{64}$/i.test(text)) throw new Error("Paste the whole organiser code they sent you");
+  return unhex(text);
+}
+export const keyText = (key: Uint8Array) => hex(key);
+export const shortKey = (key: Uint8Array) => hex(key).slice(0, 8);
+export const sameKey = (a: Uint8Array | undefined, b: Uint8Array) => a !== undefined && hex(a) === hex(b);
+
+export type Request = { kind: "remove"; invite: Uint8Array; by: Uint8Array } | { kind: "swap"; leaving: Uint8Array; coming: Uint8Array; by: Uint8Array };
+/** What one organiser asked for and a second one has to agree to. The contract ignores the ones left out here. */
+export const requests = (l: Ledger): Request[] => [
+  ...[...l.removals].filter(([invite, by]) => l.organisers.member(by) && l.seats.member(invite)).map(([invite, by]): Request => ({ kind: "remove", invite, by })),
+  ...[...l.swaps].filter(([s, by]) => l.organisers.member(by) && l.organisers.member(s.leaving) && !l.organisers.member(s.coming)).map(([s, by]): Request => ({ kind: "swap", ...s, by })),
+];
+
+export type Me = { member: boolean; organiser: Uint8Array | undefined; inviteWorks: boolean };
 
 export function whoAmI(state: MemberPassPrivateState, l: Ledger): Me {
-  const same = (a: Uint8Array, b: Uint8Array) => hex(a) === hex(b);
+  const secret = activeOrganiserSecret(state, l);
   return {
     member: l.members.findPathForLeaf(pureCircuits.envelopeFor(state.secret, state.randomness)) !== undefined,
-    organiser: state.organiserSecret !== undefined && same(pureCircuits.organiserKey(state.organiserSecret), l.organiser),
+    organiser: secret && pureCircuits.organiserKey(secret),
     inviteWorks: state.inviteCode !== undefined && l.invites.member(pureCircuits.inviteHash(state.inviteCode)),
   };
 }
@@ -88,10 +105,10 @@ export const events = (l: Ledger): EventRow[] =>
 
 // Only sentences written for people reach the page. Everything else becomes one plain line.
 const KNOWN = [
-  "Only the organiser can do this", "This invite already exists", "This event already exists",
+  "Only an organiser can do this", "You already asked. Another organiser has to agree", "That is not an organiser", "They are already an organiser", "Paste the whole organiser code they sent you", "This invite already exists", "This event already exists",
   "This invite is not valid or was already used", "There is no such event", "You are not a member",
   "You already checked in to this event", "This vote already exists", "There is no such vote", "Voting is over", "Voting is still open", "Counting is over",
-  "You already voted", "There is no vote of yours to count", "That is not what you voted", "That end is in the past", "That end is too far away", "You need an invite", "Nobody joined with this invite", "Someone already joined with this invite", "Paste the whole invite link you sent them", "You are not the organiser",
+  "You already voted", "There is no vote of yours to count", "That is not what you voted", "That end is in the past", "That end is too far away", "You need an invite", "Nobody joined with this invite", "Someone already joined with this invite", "Paste the whole invite link you sent them", "You are not an organiser",
   "Too many tries, please wait an hour", "The free limit for today is used up", "Very busy, please try again in a minute",
   "This took too long, please try again", "The network did not accept this. Nothing was charged to you.",
 ];

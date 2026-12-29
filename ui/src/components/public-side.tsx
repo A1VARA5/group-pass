@@ -31,7 +31,7 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
       {!record && !lost && <p role="status">Reading the public record.</p>}
       {record && (
         <>
-          {rows.length === 0 && <p>No events yet. The organiser opens the first one.</p>}
+          {rows.length === 0 && <p>No events yet. An organiser opens the first one.</p>}
           <ul className="events">
             {rows.map((e) => {
               const n = Number(e.count);
@@ -64,6 +64,7 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
           <dl>
             <div><dt>Members</dt><dd>{members}</dd></div>
             <div><dt>Invites not used yet</dt><dd>{Number(record.invites.size())}</dd></div>
+            <div><dt>Organisers</dt><dd>{Number(record.organisers.size())}</dd></div>
             <div><dt>Names</dt><dd>None</dd></div>
           </dl>
           {members > 0 && members < 10 && <p className="note">With only {members} {members === 1 ? "member" : "members"}, people could guess who came or what they voted. The more members, the better this hides you.</p>}

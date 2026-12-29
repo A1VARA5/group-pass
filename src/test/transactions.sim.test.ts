@@ -8,14 +8,15 @@ import { createMemberPassPrivateState, randomSecret, witnesses, type MemberPassP
 const event = (name: string) => new TextEncoder().encode(name.padEnd(32, '\0'));
 const EVENTS = [event('meetup'), event('party'), event('quiz')];
 const organiserSecret = randomSecret();
-const ORGANISER = createMemberPassPrivateState({ organiserSecret });
+const ORGANISER = createMemberPassPrivateState({ organiserSecret }), SECOND = createMemberPassPrivateState({ organiserSecret: randomSecret() });
+const KEYS = [organiserSecret, SECOND.organiserSecret!, randomSecret()].map((s) => pureCircuits.organiserKey(s));
 const deploy = () =>
   Sim.deploy({
     contract: new Contract(witnesses),
     ledger,
     coinPublicKey: '01'.repeat(32),
     privateState: ORGANISER as MemberPassPrivateState,
-    args: [pureCircuits.organiserKey(organiserSecret)],
+    args: [KEYS],
   });
 type World = Awaited<ReturnType<typeof deploy>>;
 
@@ -99,18 +100,18 @@ describe('random play', () => {
     const codes = Array.from({ length: 5 }, randomSecret);
     // the last one wants to reuse someone's invite, and everyone has a made up organiser secret to try
     const crowd = [...codes, codes[0]!].map((inviteCode) => createMemberPassPrivateState({ inviteCode, organiserSecret: randomSecret() }));
-    const open = new Set<number>(), seats = new Map<string, number>(), stamps = new Set<string>(), invited = new Set<string>();
+    const open = new Set<number>(), seats = new Map<string, number>(), stamps = new Set<string>(), invited = new Set<string>(), asked = new Map<string, MemberPassPrivateState>();
     const seen = { yes: 0, no: 0 };
 
     for (let move = 0; move < 100; move++) {
       const who = Math.floor(roll() * crowd.length), e = Math.floor(roll() * EVENTS.length);
       const boss = roll() < 0.8, code = hex(crowd[who]!.inviteCode!), stamp = `${who}@${e}`, isMember = seats.get(code) === who;
-      const by = boss ? ORGANISER : crowd[who]!;
+      const by = boss ? pick([ORGANISER, SECOND]) : crowd[who]!;
       const [call, no, then] = pick([
-        [['invite', pureCircuits.inviteHash(crowd[who]!.inviteCode!)], !boss ? 'Only the organiser' : invited.has(code) ? 'already exists' : seats.has(code) ? 'already joined' : '', () => invited.add(code)],
-        [['openEvent', EVENTS[e]], !boss ? 'Only the organiser' : open.has(e) ? 'already exists' : '', () => open.add(e)],
+        [['invite', pureCircuits.inviteHash(crowd[who]!.inviteCode!)], !boss ? 'Only an organiser' : invited.has(code) ? 'already exists' : seats.has(code) ? 'already joined' : '', () => invited.add(code)],
+        [['openEvent', EVENTS[e]], !boss ? 'Only an organiser' : open.has(e) ? 'already exists' : '', () => open.add(e)],
         [['join'], invited.has(code) ? '' : 'not valid', () => (invited.delete(code), seats.set(code, who))],
-        [['remove', pureCircuits.inviteHash(crowd[who]!.inviteCode!)], !boss ? 'Only the organiser' : seats.has(code) ? '' : 'Nobody joined', () => seats.delete(code)],
+        [['remove', pureCircuits.inviteHash(crowd[who]!.inviteCode!)], !boss ? 'Only an organiser' : !seats.has(code) ? 'Nobody joined' : asked.get(code) === by ? 'You already asked' : '', () => (asked.has(code) ? (asked.delete(code), seats.delete(code)) : asked.set(code, by))],
         [['checkIn', EVENTS[e]], !open.has(e) ? 'no such event' : !isMember ? '' : stamps.has(stamp) ? 'already checked in' : '', () => stamps.add(stamp)],
       ] as const) as unknown as [[string, ...unknown[]], string, () => void];
       const outsider = call[0] === 'checkIn' && open.has(e) && !isMember; // stopped by their own app or the contract
@@ -129,7 +130,7 @@ describe('random play', () => {
         seen.yes++;
       }
       const l = sim.ledger();
-      expect([l.invites.size(), l.events.size(), l.usedPasses.size(), l.seats.size()]).toEqual([invited.size, open.size, stamps.size, seats.size].map(BigInt));
+      expect([l.invites.size(), l.events.size(), l.usedPasses.size(), l.seats.size(), l.removals.size(), l.organisers.size()]).toEqual([invited.size, open.size, stamps.size, seats.size, asked.size, 3].map(BigInt));
       for (const [i, p] of crowd.entries())
         expect(l.members.findPathForLeaf(pureCircuits.envelopeFor(p.secret, p.randomness)) !== undefined, `person ${i} is in`).toBe([...seats.values()].includes(i));
       for (const n of open) expect(l.checkIns.lookup(EVENTS[n]!).read()).toBe(BigInt([...stamps].filter((s) => s.endsWith(`@${n}`)).length));

@@ -1,7 +1,7 @@
 // What the fee payer agrees to pay for. Everything not on this list is refused.
 import type { ContractAction, LedgerParameters, Proofish, Bindingish, Signaturish, Transaction } from '@midnightntwrk/midnight-js-protocol/v9';
 
-export const CIRCUITS = ['invite', 'openEvent', 'join', 'checkIn', 'remove', 'openVote', 'cast', 'count'] as const;
+export const CIRCUITS = ['invite', 'openEvent', 'join', 'checkIn', 'remove', 'openVote', 'cast', 'count', 'swapOrganiser'] as const;
 export const MAX_TX_BYTES = 64 * 1024;
 
 export const MAX_FEE = 10n ** 18n;

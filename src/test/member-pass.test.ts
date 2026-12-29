@@ -42,7 +42,7 @@ describe(`Member pass (${network})`, () => {
   let payer: MidnightWalletProvider, member: MidnightWalletProvider;
   let rich: MemberPassProviders, free: MemberPassProviders;
   let server: Server, url: string, address: string, otherAddress: string;
-  const organiserSecret = randomSecret();
+  const organiserSecret = randomSecret(), secondSecret = randomSecret(), thirdSecret = randomSecret();
   const inviteCode = randomSecret();
 
   const read = async () => ledger(ledgerState(await rich.publicDataProvider.queryContractState(address)));
@@ -59,7 +59,7 @@ describe(`Member pass (${network})`, () => {
   const deploy = async () => {
     const d = await deployContract(rich as Ledger9ContractProviders<Contract>, {
       compiledContract: CompiledMemberPassContract, privateStateId: 'deployer',
-      initialPrivateState: createMemberPassPrivateState(), args: [pureCircuits.organiserKey(organiserSecret)],
+      initialPrivateState: createMemberPassPrivateState(), args: [[organiserSecret, secondSecret, thirdSecret].map((s) => pureCircuits.organiserKey(s))],
     }) as DeployedContract<Contract>;
     return d.deployTxData.public.contractAddress as string;
   };
@@ -86,6 +86,7 @@ describe(`Member pass (${network})`, () => {
   it('someone with no money joins and checks in', async () => {
     expect(await dust(member)).toBe(0n);
     await be('organiser', createMemberPassPrivateState({ organiserSecret }));
+    await be('second', createMemberPassPrivateState({ organiserSecret: secondSecret }));
     await be('member', createMemberPassPrivateState({ inviteCode }));
     await call('organiser', 'invite', pureCircuits.inviteHash(inviteCode));
     await call('organiser', 'openEvent', MEETUP);
@@ -143,6 +144,9 @@ describe(`Member pass (${network})`, () => {
     await call('organiser', 'openEvent', LATER);
     const early = await prepare('cara', 'checkIn', [LATER]); // a good proof, kept for later
     await call('organiser', 'remove', pureCircuits.inviteHash(codes.cara));
+    expect(await reason(call('organiser', 'remove', pureCircuits.inviteHash(codes.cara)))).toContain('You already asked');
+    expect((await read()).removals.size()).toBe(1n);
+    await call('second', 'remove', pureCircuits.inviteHash(codes.cara));
     expect(await reason(askToPay(url, early))).toContain('did not accept');
     expect(await reason(call('cara', 'checkIn', LATER))).toContain('You are not a member');
     await call('dan', 'checkIn', LATER);
@@ -171,12 +175,25 @@ describe(`Member pass (${network})`, () => {
     expect([l.sealedVotes, l.yes, l.no].map((m) => m.lookup(PIZZA).read())).toEqual([1n, 1n, 0n]);
   }, 600_000);
 
+  it('two organisers lock out a stolen link, and a call the thief had ready is worthless', async () => {
+    const fresh = randomSecret(), key = pureCircuits.organiserKey;
+    await be('thief', createMemberPassPrivateState({ organiserSecret: thirdSecret }));
+    await be('fresh', createMemberPassPrivateState({ organiserSecret: fresh }));
+    const ready = await prepare('thief', 'invite', [randomSecret()]);
+    await call('organiser', 'swapOrganiser', key(thirdSecret), key(fresh));
+    await call('second', 'swapOrganiser', key(thirdSecret), key(fresh));
+    expect(await reason(askToPay(url, ready))).toContain('did not accept');
+    expect(await reason(call('thief', 'invite', randomSecret()))).toContain('Only an organiser can do this');
+    await call('fresh', 'invite', randomSecret());
+    expect((await read()).organisers.size()).toBe(3n);
+  });
+
   it('the contract refuses on a real network too', async () => {
     expect(await reason(call('member', 'checkIn', MEETUP))).toContain('You already checked in to this event');
     await be('stranger', createMemberPassPrivateState({ inviteCode: randomSecret(), organiserSecret: randomSecret() }));
     expect(await reason(call('stranger', 'join'))).toContain('This invite is not valid or was already used');
     expect(await reason(call('stranger', 'checkIn', MEETUP))).toContain('You are not a member yet');
-    expect(await reason(call('stranger', 'openEvent', MEETUP))).toContain('Only the organiser can do this');
+    expect(await reason(call('stranger', 'openEvent', MEETUP))).toContain('Only an organiser can do this');
   });
 
   it('a perfect call to somebody else\'s contract is not paid for', async () => {

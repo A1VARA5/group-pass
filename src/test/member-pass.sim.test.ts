@@ -7,7 +7,8 @@ import { createMemberPassPrivateState, randomSecret, witnesses, type MemberPassP
 const MEETUP = new TextEncoder().encode('meetup'.padEnd(32, '\0'));
 const PARTY = new TextEncoder().encode('party'.padEnd(32, '\0'));
 const organiserSecret = randomSecret();
-const ORGANISER = createMemberPassPrivateState({ organiserSecret });
+const ORGANISER = createMemberPassPrivateState({ organiserSecret }), SECOND = createMemberPassPrivateState({ organiserSecret: randomSecret() });
+const KEYS = [organiserSecret, SECOND.organiserSecret!, randomSecret()].map((s) => pureCircuits.organiserKey(s));
 
 const deploy = (changed: Partial<typeof witnesses> = {}) =>
   Sim.deploy({
@@ -15,7 +16,7 @@ const deploy = (changed: Partial<typeof witnesses> = {}) =>
     ledger,
     coinPublicKey: '01'.repeat(32),
     privateState: ORGANISER as MemberPassPrivateState,
-    args: [pureCircuits.organiserKey(organiserSecret)],
+    args: [KEYS],
   });
 type World = Awaited<ReturnType<typeof deploy>>;
 
@@ -27,6 +28,11 @@ async function addMember(sim: World): Promise<MemberPassPrivateState> {
   sim.privateState = person;
   await sim.call('join');
   return person;
+}
+
+/** Two organisers, because one alone only asks. */
+async function remove(sim: World, invite: Uint8Array) {
+  for (const who of [ORGANISER, SECOND]) { sim.privateState = who; await sim.call('remove', invite); }
 }
 
 async function open(sim: World, event = MEETUP) {
@@ -61,8 +67,8 @@ describe('cheating', () => {
   it('nobody else can invite or open events, even with their own organiser secret', async () => {
     const sim = await deploy();
     sim.privateState = createMemberPassPrivateState({ organiserSecret: randomSecret() });
-    await expectRejects(() => sim.call('invite', randomSecret()), 'Only the organiser can do this');
-    await expectRejects(() => sim.call('openEvent', MEETUP), 'Only the organiser can do this');
+    await expectRejects(() => sim.call('invite', randomSecret()), 'Only an organiser can do this');
+    await expectRejects(() => sim.call('openEvent', MEETUP), 'Only an organiser can do this');
     expect(sim.ledger().invites.size()).toBe(0n);
   });
 
@@ -145,8 +151,7 @@ describe('removing a member', () => {
       await open(sim);
       const people = [];
       for (let i = 0; i < 5; i++) people.push(await addMember(sim));
-      sim.privateState = ORGANISER;
-      await sim.call('remove', inviteOf(people[seat]!));
+      await remove(sim, inviteOf(people[seat]!));
       people.push(await addMember(sim)); // someone new never gets the old seat's pass
       for (const [i, person] of people.entries()) {
         const stillIn = sim.ledger().members.findPathForLeaf(envelopeOf(person)) !== undefined;
@@ -167,8 +172,7 @@ describe('removing a member', () => {
     const person = await addMember(sim);
     await addMember(sim);
     const old = sim.ledger().members.findPathForLeaf(envelopeOf(person))!;
-    sim.privateState = ORGANISER;
-    await sim.call('remove', inviteOf(person));
+    await remove(sim, inviteOf(person));
     saved = old;
     sim.privateState = person;
     await expectRejects(() => sim.call('checkIn', MEETUP), 'You are not a member');
@@ -178,10 +182,10 @@ describe('removing a member', () => {
     const sim = await deploy();
     const person = await addMember(sim);
     sim.privateState = createMemberPassPrivateState({ organiserSecret: randomSecret() });
-    await expectRejects(() => sim.call('remove', inviteOf(person)), 'Only the organiser can do this');
+    await expectRejects(() => sim.call('remove', inviteOf(person)), 'Only an organiser can do this');
     sim.privateState = ORGANISER;
     await expectRejects(() => sim.call('remove', pureCircuits.inviteHash(randomSecret())), 'Nobody joined with this invite');
-    await sim.call('remove', inviteOf(person));
+    await remove(sim, inviteOf(person));
     await expectRejects(() => sim.call('remove', inviteOf(person)), 'Nobody joined with this invite');
   });
 
@@ -192,6 +196,8 @@ describe('removing a member', () => {
     const other = await addMember(sim);
     wrong = envelopeOf(other);
     sim.privateState = ORGANISER;
+    await sim.call('remove', inviteOf(person));
+    sim.privateState = SECOND;
     await expectRejects(() => sim.call('remove', inviteOf(person)), 'This path belongs to someone else');
     expect(sim.ledger().seats.size()).toBe(2n);
   });
@@ -211,7 +217,7 @@ describe('privacy', () => {
     const person = await addMember(sim);
     sim.privateState = person;
     const { ledger: l } = await sim.call('checkIn', MEETUP);
-    expect(Object.keys(l).sort()).toEqual(['ballots', 'checkIns', 'events', 'invites', 'members', 'no', 'organiser', 'sealedVotes', 'seats', 'usedPasses', 'votes', 'yes']);
+    expect(Object.keys(l).sort()).toEqual(['ballots', 'checkIns', 'events', 'invites', 'members', 'no', 'organisers', 'removals', 'sealedVotes', 'seats', 'swaps', 'usedPasses', 'votes', 'yes']);
     assertNotInPublicState(l, {
       secret: person.secret,
       randomness: person.randomness,

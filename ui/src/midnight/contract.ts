@@ -17,15 +17,15 @@ import {
   pureCircuits,
   type Ledger,
 } from "../../../contract/managed/member-pass/contract/index.js";
-import { createMemberPassPrivateState, witnesses } from "../../../contract/witnesses.js";
+import { activeOrganiserSecret, createMemberPassPrivateState, randomSecret, witnesses } from "../../../contract/witnesses.js";
 import type { PrivateStateStorage } from "./private-state";
 
 // pureCircuits run locally with no proof and no tx (e.g. deriving a public
 // key from a secret to find "which player am I" on the ledger).
-export { Contract, ledger, pureCircuits, type Ledger };
+export { activeOrganiserSecret, Contract, ledger, pureCircuits, randomSecret, type Ledger };
 
 /** Every provable circuit, i.e. every ZK key set copy-zk.mjs serves. */
-export type MemberPassCircuits = "invite" | "openEvent" | "join" | "checkIn" | "remove" | "openVote" | "cast" | "count";
+export type MemberPassCircuits = "invite" | "openEvent" | "join" | "checkIn" | "remove" | "openVote" | "cast" | "count" | "swapOrganiser";
 
 /**
  * Private state is whatever contract/witnesses.ts builds.

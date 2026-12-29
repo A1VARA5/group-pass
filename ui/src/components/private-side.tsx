@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 import { useWallet } from "@/hooks/use-wallet";
-import { checkedIn, eventId, events, inviteFrom, inviteLink, myVote, plainReason, readLink, votes, when, whoAmI, type Settings } from "@/lib/pass";
-import type { Ledger } from "@/midnight/contract";
+import { checkedIn, eventId, events, inviteFrom, inviteLink, keyFrom, keyText, myVote, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
+import { pureCircuits, type Ledger } from "@/midnight/contract";
 import { openPass, type Pass } from "@/midnight/member-pass-api";
 import { useMidnightProviders } from "@/providers/midnight-providers";
 
@@ -104,8 +104,15 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
   const [question, setQuestion] = useState("");
   const [minutes, setMinutes] = useState("1440");
   const [leaving, setLeaving] = useState("");
+  const [outgoing, setOutgoing] = useState("");
+  const [incoming, setIncoming] = useState("");
+  const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const me = whoAmI(pass.state, record);
+  const waiting = requests(record);
+  const ASKED = "You asked. Now another organiser has to agree.";
+  /** Did a different organiser already ask for this? Then our call is the second yes. */
+  const second = (by: Uint8Array | undefined) => by !== undefined && !sameKey(me.organiser, by);
   const polls = votes(record).map((v) => ({ ...v, mine: myVote(pass.state, v.id, address, record) }));
 
   const run = useCallback(async (what: string, job: () => Promise<unknown>, done: string) => {
@@ -133,7 +140,19 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
   }
   async function remove(e: FormEvent) {
     e.preventDefault();
-    if (await run("remove", async () => pass.remove(inviteFrom(leaving)), "They are no longer a member.")) setLeaving("");
+    let invite: Uint8Array;
+    try { invite = pureCircuits.inviteHash(inviteFrom(leaving)); } catch (e) { setMessage({ bad: true, text: plainReason(e) }); return; }
+    const by = waiting.find((r) => r.kind === "remove" && sameKey(r.invite, invite))?.by;
+    if (await run("remove", () => pass.remove(invite), second(by) ? "They are no longer a member." : ASKED)) setLeaving("");
+  }
+  async function swap(e: FormEvent) {
+    e.preventDefault();
+    let coming: Uint8Array;
+    try { coming = keyFrom(incoming); } catch (e) { setMessage({ bad: true, text: plainReason(e) }); return; }
+    const old = [...record.organisers].find((k) => keyText(k) === outgoing);
+    if (!old) return;
+    const by = waiting.find((r) => r.kind === "swap" && sameKey(r.leaving, old) && sameKey(r.coming, coming))?.by;
+    if (await run("swap", () => pass.swapOrganiser(old, coming), second(by) ? "The new organiser is in." : ASKED)) { setIncoming(""); setOutgoing(""); }
   }
 
   return (
@@ -167,7 +186,7 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
       ) : !me.organiser && (
         <div className="step">
           <h2>You are not a member yet</h2>
-          <p>{pass.state.inviteCode ? "Your invite was already used or is not on the chain yet. Ask the organiser for a new one." : "Ask the organiser for an invite link and open it in this browser."}</p>
+          <p>{pass.state.inviteCode ? "Your invite was already used or is not on the chain yet. Ask an organiser for a new one." : "Ask an organiser for an invite link and open it in this browser."}</p>
         </div>
       )}
 
@@ -201,7 +220,24 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
 
       {me.organiser && (
         <div className="step">
-          <h2>You are the organiser</h2>
+          <h2>You are an organiser</h2>
+          <p>There are three of you, and you are <code>{shortKey(me.organiser)}</code>. Two have to agree before anyone is removed or replaced.</p>
+          {waiting.length > 0 && (
+            <ul className="mine" aria-label="Waiting for a second organiser">
+              {waiting.map((r) => {
+                const what = r.kind === "remove" ? `Remove the member with invite ${shortKey(r.invite)}` : `Replace organiser ${shortKey(r.leaving)} with ${shortKey(r.coming)}`;
+                return (
+                  <li key={what}>
+                    <span>{what}. Asked by {sameKey(me.organiser, r.by) ? "you" : shortKey(r.by)}.</span>
+                    {sameKey(me.organiser, r.by) ? <strong>Waiting for another organiser</strong> : (
+                      <button disabled={busy !== null} onClick={() => void run(what, () => r.kind === "remove" ? pass.remove(r.invite) : pass.swapOrganiser(r.leaving, r.coming), r.kind === "remove" ? "They are no longer a member." : "The new organiser is in.")}>Agree<span className="hidden"> to: {what}</span></button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {waiting.some((r) => !sameKey(me.organiser, r.by)) && <p>Call the other organiser before you agree. If their link was stolen, this could be the thief asking.</p>}
           <form className="row" onSubmit={(e) => void openEvent(e)}>
             <label>New event
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Summer meetup" />
@@ -235,10 +271,29 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
             <label>Remove a member
               <input value={leaving} onChange={(e) => setLeaving(e.target.value)} placeholder="The invite link you sent them" autoComplete="off" />
             </label>
-            <button disabled={busy !== null || !leaving.trim()}>{busy === "remove" ? "Removing" : "Remove"}</button>
+            <button disabled={busy !== null || !leaving.trim()}>{busy === "remove" ? "Asking" : "Remove"}</button>
+          </form>
+          <form className="row" onSubmit={(e) => void swap(e)}>
+            <label>Replace an organiser
+              <select value={outgoing} onChange={(e) => setOutgoing(e.target.value)}>
+                <option value="">Who leaves</option>
+                {[...record.organisers].map((k) => <option key={keyText(k)} value={keyText(k)}>{shortKey(k)}{sameKey(me.organiser, k) ? " (you)" : ""}</option>)}
+              </select>
+            </label>
+            <label>Code of the new one
+              <input value={incoming} onChange={(e) => setIncoming(e.target.value)} autoComplete="off" />
+            </label>
+            <button disabled={busy !== null || !outgoing || !incoming.trim()}>{busy === "swap" ? "Asking" : "Replace"}</button>
           </form>
         </div>
       )}
+
+      <details>
+        <summary>{me.organiser ? "Move to a new organiser secret" : "Asked to become an organiser?"}</summary>
+        <p>{me.organiser ? "Do this once if you got your link from someone else, and any time somebody else might have seen it." : "This makes an organiser secret in this browser."} Send the code to an organiser. It is not a secret, and it does nothing until two organisers put it in.</p>
+        <button disabled={busy !== null} onClick={() => void run("code", async () => setCode(keyText(await pass.organiserCode(record))), "Your code is ready.")}>Make my organiser code</button>
+        {code && <label>Your organiser code<input readOnly value={code} onFocus={(e) => e.target.select()} /></label>}
+      </details>
 
       <p role={message?.bad ? "alert" : "status"} className="message">{busy ? "This takes about half a minute. Keep this page open." : message?.text}</p>
     </>
