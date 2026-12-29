@@ -1,0 +1,4 @@
+{
+  "contract": "member-pass",
+  "privateState": "persistent"
+}

@@ -1,0 +1,258 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { validatePassword } from "@midnightntwrk/midnight-js-utils";
+import { useWallet } from "@/hooks/use-wallet";
+import { checkedIn, eventId, events, inviteFrom, inviteLink, myVote, plainReason, readLink, votes, when, whoAmI, type Settings } from "@/lib/pass";
+import type { Ledger } from "@/midnight/contract";
+import { openPass, type Pass } from "@/midnight/member-pass-api";
+import { useMidnightProviders } from "@/providers/midnight-providers";
+
+export function PrivateSide({ settings, record }: { settings: Settings; record: Ledger | null }) {
+  const wallet = useWallet();
+  const { providers, locked, error } = useMidnightProviders();
+  const [pass, setPass] = useState<Pass | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [link, setLink] = useState(() => readLink(window.location.hash));
+
+  // Opening an invite while the page is already open only changes the part after the #.
+  useEffect(() => {
+    const look = () => { const next = readLink(window.location.hash); if (next.inviteCode || next.organiserSecret) setLink(next); };
+    window.addEventListener("hashchange", look);
+    return () => window.removeEventListener("hashchange", look);
+  }, []);
+
+  useEffect(() => {
+    setPass(null);
+    if (!providers) return;
+    let gone = false;
+    openPass(providers, settings.contractAddress, link).then((p) => {
+      if (gone) return;
+      setPass(p);
+      setProblem(null);
+      // Safely stored, so take the secret out of the address bar and history.
+      if (window.location.hash) window.history.replaceState(null, "", window.location.pathname);
+    }, (e: unknown) => { if (!gone) setProblem(plainReason(e)); });
+    return () => { gone = true; };
+  }, [providers, settings.contractAddress, link]);
+
+  let body: ReactNode;
+  if (wallet.status !== "connected") body = <Connect invited={link.inviteCode !== undefined} />;
+  else if (locked) body = <Unlock account={wallet.shieldedAddress ?? "wallet"} />;
+  else if (problem ?? error) body = <p role="alert">{problem ?? error}</p>;
+  else if (!pass || !record) body = <p role="status">Opening your pass.</p>;
+  else body = <Actions pass={pass} record={record} address={settings.contractAddress} />;
+
+  return (
+    <section className={wallet.status === "connected" ? "private inside" : "private"} aria-labelledby="title">
+      <h1 id="title">Check in without saying who you are</h1>
+      <p className="lead">This side stays on your computer. The other side is what goes on the public record.</p>
+      {body}
+      {wallet.status === "connected" && <Proving />}
+    </section>
+  );
+}
+
+function Connect({ invited }: { invited: boolean }) {
+  const { wallets, selectedWalletKey, setSelectedWalletKey, connect, status, error } = useWallet();
+  return (
+    <div className="step">
+      <h2>{invited ? "You have been invited" : "Open your pass"}</h2>
+      <p>You need a Midnight wallet. It can be empty: we pay the network fees. Our server sees your internet address while it pays, and does not save it.</p>
+      <p>New wallet? Set it up at home, before the event. It has to read the whole network once, and that can take from 15 minutes to a few hours.</p>
+      {wallets.length > 1 && (
+        <label>Wallet
+          <select value={selectedWalletKey ?? ""} onChange={(e) => setSelectedWalletKey(e.target.value)}>
+            {wallets.map((w) => <option key={w.key} value={w.key}>{w.name}</option>)}
+          </select>
+        </label>
+      )}
+      <button onClick={() => void connect()} disabled={status === "connecting"}>{status === "connecting" ? "Waiting for your wallet" : "Connect wallet"}</button>
+      {error && <p role="alert">{wallets.length === 0 ? "No Midnight wallet found in this browser. Install one, then reload this page." : error}</p>}
+    </div>
+  );
+}
+
+function Unlock({ account }: { account: string }) {
+  const { unlock, unlockError } = useMidnightProviders();
+  const [value, setValue] = useState("");
+  const [weak, setWeak] = useState<string | null>(null);
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    try { validatePassword(value); } catch { setWeak("Use 16 or more characters, with capitals, small letters and numbers, and no runs like 1234 or aaaa."); return; }
+    setWeak(null);
+    unlock(value);
+  }
+  return (
+    <form className="step" onSubmit={submit}>
+      <h2>Your passphrase</h2>
+      <p>First time here? Choose one now. It locks your pass in this browser, and nobody can reset it for you.</p>
+      <input type="text" name="username" autoComplete="username" value={account} readOnly hidden />
+      <label>Passphrase
+        <input type="password" autoComplete="current-password" value={value} onChange={(e) => setValue(e.target.value)} aria-describedby="pass-help" />
+      </label>
+      <p id="pass-help">16 characters or more. Your browser can remember it.</p>
+      <button disabled={!value}>Unlock</button>
+      {(weak ?? unlockError) && <p role="alert">{weak ?? unlockError}</p>}
+    </form>
+  );
+}
+
+function Actions({ pass, record, address }: { pass: Pass; record: Ledger; address: string }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ bad: boolean; text: string } | null>(null);
+  const [name, setName] = useState("");
+  const [invite, setInvite] = useState<string | null>(null);
+  const [question, setQuestion] = useState("");
+  const [minutes, setMinutes] = useState("1440");
+  const [leaving, setLeaving] = useState("");
+  const [copied, setCopied] = useState(false);
+  const me = whoAmI(pass.state, record);
+  const polls = votes(record).map((v) => ({ ...v, mine: myVote(pass.state, v.id, address, record) }));
+
+  const run = useCallback(async (what: string, job: () => Promise<unknown>, done: string) => {
+    setBusy(what);
+    setMessage(null);
+    try { await job(); setMessage({ bad: false, text: done }); return true; }
+    catch (e) { setMessage({ bad: true, text: plainReason(e) }); return false; }
+    finally { setBusy(null); }
+  }, []);
+
+  async function newInvite() {
+    const code = crypto.getRandomValues(new Uint8Array(32));
+    setInvite(null);
+    setCopied(false);
+    if (await run("invite", () => pass.invite(code), "The invite is ready. It works once.")) setInvite(inviteLink(window.location.origin, code));
+  }
+  async function openEvent(e: FormEvent) {
+    e.preventDefault();
+    if (await run("event", async () => pass.openEvent(eventId(name)), `${name.trim()} is open`)) setName("");
+  }
+  async function openVote(e: FormEvent) {
+    e.preventDefault();
+    const ends = BigInt(Math.floor(Date.now() / 1000) + Number(minutes) * 60);
+    if (await run("vote", async () => pass.openVote(eventId(question), ends), `${question.trim()} is open for votes`)) setQuestion("");
+  }
+  async function remove(e: FormEvent) {
+    e.preventDefault();
+    if (await run("remove", async () => pass.remove(inviteFrom(leaving)), "They are no longer a member.")) setLeaving("");
+  }
+
+  return (
+    <>
+      {me.member ? (
+        <div className="step">
+          <h2>You are a member</h2>
+          <ul className="mine">
+            {events(record).map((e) => {
+              const done = checkedIn(pass.state, e.id, record);
+              return (
+                <li key={e.key}>
+                  <span>{e.name}</span>
+                  {done ? <strong>You are in</strong> : (
+                    <button disabled={busy !== null} onClick={() => void run(e.key, () => pass.checkIn(e.id), "The public record got one more stamp, with no name on it.")}>
+                      {busy === e.key ? "Making the proof" : `Check in`}<span className="hidden"> to {e.name}</span>
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {events(record).length === 0 && <p>There is nothing to check in to yet.</p>}
+        </div>
+      ) : me.inviteWorks ? (
+        <div className="step">
+          <h2>You have been invited</h2>
+          <p>Joining uses up this invite. Your membership is kept in this browser only, so clearing its data deletes it.</p>
+          <button disabled={busy !== null} onClick={() => void run("join", pass.join, "Welcome. You are a member now.")}>{busy === "join" ? "Making the proof" : "Join"}</button>
+        </div>
+      ) : !me.organiser && (
+        <div className="step">
+          <h2>You are not a member yet</h2>
+          <p>{pass.state.inviteCode ? "Your invite was already used or is not on the chain yet. Ask the organiser for a new one." : "Ask the organiser for an invite link and open it in this browser."}</p>
+        </div>
+      )}
+
+      {(me.member || polls.some((v) => v.mine !== undefined)) && polls.length > 0 && (
+        <div className="step">
+          <h2>Votes</h2>
+          <ul className="mine">
+            {polls.map((v) => (
+              <li key={v.key}>
+                <span>{v.question}</span>
+                {v.phase === "open" && v.mine !== undefined && <strong>You voted {v.mine ? "yes" : "no"}. Come back after {when(v.ends)} to have it counted.</strong>}
+                {v.phase === "open" && v.mine === undefined && (
+                  <span className="answers">
+                    {[true, false].map((answer) => (
+                      <button key={String(answer)} disabled={busy !== null} onClick={() => void run(v.key, () => pass.cast(v.id, answer), "Your vote is sealed. Nobody can open it, and you have to come back to have it counted.")}>
+                        {answer ? "Yes" : "No"}<span className="hidden"> to {v.question}</span>
+                      </button>
+                    ))}
+                  </span>
+                )}
+                {v.phase === "counting" && v.mine !== undefined && (
+                  <button disabled={busy !== null} onClick={() => void run(v.key, () => pass.count(v.id, v.mine!), "Your vote is counted.")}>Count my {v.mine ? "yes" : "no"}<span className="hidden"> to {v.question}</span></button>
+                )}
+                {v.phase !== "open" && (v.mine === undefined || v.phase === "done") && <strong>{v.mine === undefined ? "Nothing of yours left to count" : "Yours was not counted in time"}</strong>}
+              </li>
+            ))}
+          </ul>
+          <p>The public record never says who voted. Our server sees your internet address when it pays for the counting, so it could match that to your answer. It does not save it.</p>
+        </div>
+      )}
+
+      {me.organiser && (
+        <div className="step">
+          <h2>You are the organiser</h2>
+          <form className="row" onSubmit={(e) => void openEvent(e)}>
+            <label>New event
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Summer meetup" />
+            </label>
+            <button disabled={busy !== null || !name.trim()}>{busy === "event" ? "Opening" : "Open event"}</button>
+          </form>
+          <form className="row" onSubmit={(e) => void openVote(e)}>
+            <label>New yes or no vote
+              <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Move to the park?" />
+            </label>
+            <label>Open for
+              <select value={minutes} onChange={(e) => setMinutes(e.target.value)}>
+                <option value="2">2 minutes</option>
+                <option value="60">1 hour</option>
+                <option value="1440">1 day</option>
+                <option value="10080">1 week</option>
+              </select>
+            </label>
+            <button disabled={busy !== null || !question.trim()}>{busy === "vote" ? "Opening" : "Open vote"}</button>
+          </form>
+          <button disabled={busy !== null} onClick={() => void newInvite()}>{busy === "invite" ? "Making the invite" : "Make an invite"}</button>
+          {invite && (
+            <div className="row">
+              <label>Send this to one person, and keep a copy in case you need to remove them
+                <input readOnly value={invite} onFocus={(e) => e.target.select()} />
+              </label>
+              <button onClick={() => void navigator.clipboard.writeText(invite).then(() => setCopied(true), () => setMessage({ bad: true, text: "Copying is blocked here. Select the link and copy it yourself." }))}>{copied ? "Copied" : "Copy link"}</button>
+            </div>
+          )}
+          <form className="row" onSubmit={(e) => void remove(e)}>
+            <label>Remove a member
+              <input value={leaving} onChange={(e) => setLeaving(e.target.value)} placeholder="The invite link you sent them" autoComplete="off" />
+            </label>
+            <button disabled={busy !== null || !leaving.trim()}>{busy === "remove" ? "Removing" : "Remove"}</button>
+          </form>
+        </div>
+      )}
+
+      <p role={message?.bad ? "alert" : "status"} className="message">{busy ? "This takes about half a minute. Keep this page open." : message?.text}</p>
+    </>
+  );
+}
+
+function Proving() {
+  const { proving, setProving } = useMidnightProviders();
+  return (
+    <details>
+      <summary>Where proofs are made</summary>
+      <p>Whoever makes the proof sees your secret, so it only ever happens on your side.</p>
+      <label><input type="radio" name="proving" checked={proving.mode === "wallet"} onChange={() => setProving({ ...proving, mode: "wallet" })} /> In my wallet</label>
+      <label><input type="radio" name="proving" checked={proving.mode === "local"} onChange={() => setProving({ ...proving, mode: "local" })} /> A proof server on this computer</label>
+    </details>
+  );
+}

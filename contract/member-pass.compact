@@ -1,0 +1,190 @@
+// Group Pass: prove you belong, without saying who you are. Built on Member Pass.
+//
+// The organiser hands out one-time invites. An invite buys one membership.
+// A member can check in once per event. Everyone sees that a member came,
+// nobody sees which one, not even the organiser.
+// Members can also vote. Votes are sealed until voting ends, and nobody sees who voted for what.
+// The organiser can remove a member, and every proof made before that stops working.
+
+pragma language_version 0.29;
+
+import CompactStandardLibrary;
+
+// ---- Public: everyone can read all of this ----
+
+export sealed ledger organiser: Bytes<32>;               // hash of the organiser's secret
+export ledger invites: Set<Bytes<32>>;                   // hashes of invites nobody has used yet
+export ledger members: HistoricMerkleTree<16, Bytes<32>>; // sealed envelopes, one per member, 65,536 at most
+export ledger seats: Map<Bytes<32>, Bytes<32>>;          // used invite -> the envelope that joined with it
+export ledger events: Set<Bytes<32>>;                    // the names, because a page can't list the map below
+export ledger checkIns: Map<Bytes<32>, Counter>;         // event -> how many members came
+export ledger usedPasses: Set<Bytes<32>>;                // one stamp per member per event
+
+export ledger votes: Map<Bytes<32>, Uint<64>>;           // question -> when voting ends, in seconds since 1970
+export ledger ballots: Map<Bytes<32>, Bytes<32>>;        // one mark per member per vote -> their sealed answer
+export ledger sealedVotes: Map<Bytes<32>, Counter>;      // question -> how many voted
+export ledger yes: Map<Bytes<32>, Counter>;              // question -> counted so far
+export ledger no: Map<Bytes<32>, Counter>;
+
+// ---- Private: comes from the caller's own computer, and the caller can lie ----
+
+witness organiserSecret(): Bytes<32>;
+witness inviteCode(): Bytes<32>;
+witness memberSecret(): Bytes<32>;
+witness memberRandomness(): Bytes<32>;
+witness memberPath(envelope: Bytes<32>): MerkleTreePath<16, Bytes<32>>;
+
+constructor(organiserPublicKey: Bytes<32>) {
+  organiser = disclose(organiserPublicKey);
+}
+
+// ---- Fingerprints. Each has its own label so none can stand in for another ----
+
+export pure circuit organiserKey(secret: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "member-pass:organiser:"), secret]);
+}
+
+export pure circuit inviteHash(code: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "member-pass:invite:"), code]);
+}
+
+export pure circuit envelopeFor(secret: Bytes<32>, randomness: Bytes<32>): Bytes<32> {
+  return persistentCommit<Vector<2, Bytes<32>>>([pad(32, "member-pass:member:"), secret], randomness);
+}
+
+// The event is part of the stamp, so stamps from two events can't be matched up.
+export pure circuit stampFor(secret: Bytes<32>, eventId: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<3, Bytes<32>>>([pad(32, "member-pass:check-in:"), eventId, secret]);
+}
+
+// The mark and the salt belong to one vote in one contract, so nothing can be matched up between votes or groups.
+export pure circuit ballotFor(secret: Bytes<32>, voteId: Bytes<32>, group: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>([pad(32, "member-pass:ballot:"), voteId, group, secret]);
+}
+
+// Worked out from the member's secret, so there is nothing extra to keep safe until the counting.
+export pure circuit saltFor(secret: Bytes<32>, voteId: Bytes<32>, group: Bytes<32>): Bytes<32> {
+  return persistentHash<Vector<4, Bytes<32>>>([pad(32, "member-pass:ballot-salt:"), voteId, group, secret]);
+}
+
+// There are only two answers, so without the salt anyone could try both.
+export pure circuit sealFor(answer: Boolean, salt: Bytes<32>): Bytes<32> {
+  return persistentCommit<Boolean>(answer, salt);
+}
+
+circuit onlyOrganiser(): [] {
+  assert(disclose(organiserKey(organiserSecret()) == organiser), "Only the organiser can do this");
+}
+
+// The path comes from the caller, so it is checked twice: it has to start at this envelope and end at our tree.
+circuit pathOf(envelope: Bytes<32>): MerkleTreePath<16, Bytes<32>> {
+  const path = memberPath(envelope);
+  // Without this line a stranger could borrow a real member's path.
+  assert(disclose(path.leaf == envelope), "This path belongs to someone else");
+  assert(members.checkRoot(disclose(merkleTreePathRoot<16, Bytes<32>>(path))), "You are not a member");
+  return path;
+}
+
+// ---- What people can do ----
+
+export circuit invite(hash: Bytes<32>): [] {
+  onlyOrganiser();
+  assert(!invites.member(disclose(hash)), "This invite already exists");
+  // A second person on the same invite would hide the first one from remove.
+  assert(!seats.member(disclose(hash)), "Someone already joined with this invite");
+  invites.insert(disclose(hash));
+}
+
+export circuit openEvent(eventId: Bytes<32>): [] {
+  onlyOrganiser();
+  assert(!checkIns.member(disclose(eventId)), "This event already exists");
+  events.insert(disclose(eventId));
+  checkIns.insertDefault(disclose(eventId));
+}
+
+export circuit join(): [] {
+  const used = disclose(inviteHash(inviteCode()));
+  assert(invites.member(used), "This invite is not valid or was already used");
+  invites.remove(used);
+  // The envelope is sealed, so showing it here gives nothing away. checkIn never shows it.
+  const envelope = disclose(envelopeFor(memberSecret(), memberRandomness()));
+  members.insert(envelope);
+  seats.insert(used, envelope);
+}
+
+export circuit remove(hash: Bytes<32>): [] {
+  onlyOrganiser();
+  const used = disclose(hash);
+  assert(seats.member(used), "Nobody joined with this invite");
+  const path = pathOf(seats.lookup(used));
+  // Left or right at each level spells out the seat number. Same way as OpenZeppelin's AllowlistPrivate.
+  const seat = fold((at: [Field, Field], step: MerkleTreePathEntry): [Field, Field] =>
+                      [at[0] + (step.goes_left ? 0 as Field : at[1] as Field), at[1] * 2],
+                    [0 as Field, 1 as Field], path.path)[0] as Uint<64>;
+  members.insertIndexDefault(disclose(seat));
+  // After the line above, not before: it forgets every old tree except the one that is current right now.
+  members.resetHistory();
+  seats.remove(used);
+}
+
+export circuit checkIn(eventId: Bytes<32>): [] {
+  assert(checkIns.member(disclose(eventId)), "There is no such event");
+
+  const secret = memberSecret();
+  pathOf(envelopeFor(secret, memberRandomness()));
+
+  const stamp = disclose(stampFor(secret, eventId));
+  assert(!usedPasses.member(stamp), "You already checked in to this event");
+  usedPasses.insert(stamp);
+  checkIns.lookup(disclose(eventId)).increment(1);
+}
+
+export circuit openVote(voteId: Bytes<32>, ends: Uint<64>): [] {
+  onlyOrganiser();
+  const id = disclose(voteId);
+  const end = disclose(ends);
+  assert(!votes.member(id), "This vote already exists");
+  assert(blockTimeLt(end), "That end is in the past");
+  assert(end < 1000000000000, "That end is too far away");
+  votes.insert(id, end);
+  sealedVotes.insertDefault(id);
+  yes.insertDefault(id);
+  no.insertDefault(id);
+}
+
+export circuit cast(voteId: Bytes<32>, answer: Boolean): [] {
+  const id = disclose(voteId);
+  assert(votes.member(id), "There is no such vote");
+  assert(blockTimeLt(votes.lookup(id)), "Voting is over");
+
+  const secret = memberSecret();
+  pathOf(envelopeFor(secret, memberRandomness()));
+
+  const group = kernel.self().bytes;
+  const mark = disclose(ballotFor(secret, id, group));
+  assert(!ballots.member(mark), "You already voted");
+  ballots.insert(mark, sealFor(answer, saltFor(secret, id, group)));
+  sealedVotes.lookup(id).increment(1);
+}
+
+// Members come back once voting has ended and open their own ballot. They have two days.
+// It works for a removed member too: they were in when they voted.
+export circuit count(voteId: Bytes<32>, answer: Boolean): [] {
+  const id = disclose(voteId);
+  assert(votes.member(id), "There is no such vote");
+  const end = votes.lookup(id);
+  assert(blockTimeGte(end), "Voting is still open");
+  assert(blockTimeLt((end + 172800) as Uint<64>), "Counting is over");
+
+  const secret = memberSecret();
+  const group = kernel.self().bytes;
+  const mark = disclose(ballotFor(secret, id, group));
+  assert(ballots.member(mark), "There is no vote of yours to count");
+  assert(ballots.lookup(mark) == disclose(sealFor(answer, saltFor(secret, id, group))), "That is not what you voted");
+  ballots.remove(mark);
+  if (disclose(answer)) {
+    yes.lookup(id).increment(1);
+  } else {
+    no.lookup(id).increment(1);
+  }
+}

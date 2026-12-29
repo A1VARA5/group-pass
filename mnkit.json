@@ -1,0 +1,259 @@
+{
+  "name": "member-pass",
+  "template": "example",
+  "witnesses": true,
+  "mnkit": "0.2.1",
+  "toolchain": {
+    "compact": {
+      "compiler": "0.37.0",
+      "language": "0.29",
+      "cli": "0.5.3",
+      "installerSha256": "5ad9c8f53dd09c39ebd4290dc47d1742d36b01ad65859eed41e7658ac65bdff8"
+    },
+    "node": "22",
+    "npm": {
+      "midnight-js": "6.0.0",
+      "testkit-js": "6.0.0",
+      "compact-runtime": "0.22.0",
+      "wallet-sdk": "2.0.1",
+      "wallet-sdk-abstractions": "3.0.0",
+      "wallet-sdk-address-format": "4.0.1",
+      "dapp-connector-api": "4.1.0",
+      "vitest": "5.1.2",
+      "vite": "6.4.6"
+    },
+    "images": {
+      "midnightntwrk/proof-server": "9.0.2",
+      "midnightntwrk/indexer-standalone": "4.4.200",
+      "midnightntwrk/midnight-node": "2.1.300"
+    },
+    "networks": {
+      "local": {
+        "networkId": "undeployed",
+        "node": "http://127.0.0.1:9944",
+        "nodeWS": "ws://127.0.0.1:9944",
+        "indexer": "http://127.0.0.1:8088/api/v4/graphql",
+        "indexerWS": "ws://127.0.0.1:8088/api/v4/graphql/ws",
+        "faucet": ""
+      },
+      "preview": {
+        "networkId": "preview",
+        "node": "https://rpc.preview.midnight.network",
+        "nodeWS": "wss://rpc.preview.midnight.network",
+        "indexer": "https://indexer.preview.midnight.network/api/v4/graphql",
+        "indexerWS": "wss://indexer.preview.midnight.network/api/v4/graphql/ws",
+        "faucet": "https://midnight-tmnight-preview.nethermind.dev/"
+      },
+      "preprod": {
+        "networkId": "preprod",
+        "node": "https://rpc.midnight-preprod.blockfrost.io",
+        "nodeWS": "wss://rpc.midnight-preprod.blockfrost.io",
+        "indexer": "https://midnight-preprod.blockfrost.io/api/v0",
+        "indexerWS": "wss://midnight-preprod.blockfrost.io/api/v0/ws",
+        "faucet": "https://midnight-tmnight-preprod.nethermind.dev/"
+      }
+    },
+    "overrides": {
+      "@midnightntwrk/wallet-sdk": "2.0.1",
+      "@midnightntwrk/ledger-v9": "1.0.2",
+      "@midnightntwrk/onchain-runtime-v4": "4.0.2",
+      "@midnightntwrk/zkir-v3": "3.2.1",
+      "vite-plugin-top-level-await/@swc/core": "1.15.47",
+      "vite-plugin-top-level-await/uuid": "11.1.1"
+    }
+  },
+  "files": {
+    ".gitignore": "c422916e7172e0b56cf667e8d08387dff226edf461c5cd53e552b458d346e08c",
+    "AGENTS.md": "f7aa31ad2be77e26b5d302ad4d1a2426f888492c870287b977ecd498756d386f",
+    "compose.yml": "9a15a6761bf92637dd13f5a11f14afda269ce99c8bfa89eaf130d7d4e780272b",
+    "scripts/deploy.ts": "19730fe3eb1d5b9326532087df05e5d6800a7d0ced6e77a015e3c7f210ccdf84",
+    "scripts/fund-wallet.ts": "734a31beb5dd8694ce6825f271ceef6183df53beffb73c27fedc550d9a112fe3",
+    "scripts/wait-for-dust.ts": "7676e69c78a99c2f8315c691593debbbbcaed7540e9da36f598e88cd57f0280a",
+    "src/config.ts": "71b9dbec296c6126701e8666710b617dc06f3ffb8f44f9d42b6689b5991d8d4a",
+    "src/deployments.ts": "3b51ab0f4d6f9f27d49278c864f51061076ec1d615280dbc1b92994d65e50ccb",
+    "src/providers.ts": "45658913f422c417581ac6fade4aa3bf5a7af266bbcafbd1f6ef26217a7931b7",
+    "tsconfig.json": "4a226ab02d453fc52678ce0d6ca4fd2f849f28ca22f68523f15f0e6168fe0ca3",
+    "ui/.gitignore": "c63e2664f3fbe7c653484093995ea8ad78489ea1e8e60a4d1d83253393ae635a",
+    "ui/AGENTS.md": "1d647f1eba0a2dc20ef3313cd4b380173835c6cae2d106c6a668be77b288cda4",
+    "ui/index.html": "d9cbfb17b2a8139a28d5703b535a2aa4b85079d889bd1dca186e6ab0dc92b69c",
+    "ui/scripts/copy-zk.mjs": "788455454dffc554906ae712eb26b1962dbd9f98d293ce51debba45a38377174",
+    "ui/src/App.tsx": "dad54f198f6068035bcd4d78710b82bf1dfb25d9e9a50204dd73ee38b26a1a41",
+    "ui/src/__tests__/App.test.tsx": "cce36afe2fa09de1afd118c5b89e47d4f7793439d8de75302a35def104ee30f2",
+    "ui/src/__tests__/addresses.test.ts": "44ffc7da20bb5b659496300afca66e539dfe8b41c6435096a9f558f56abe4c0f",
+    "ui/src/__tests__/circuit-form.test.tsx": "b42a65e043b9987173a55282ea134cb4213344c77fad0841353b7857fb88daec",
+    "ui/src/__tests__/coin-book.test.ts": "2cdaa12b66e7f67135e9f03e61f0b535eb68c5d83eacf41c02431b8ab98da7c2",
+    "ui/src/__tests__/contract-balance.test.ts": "f4395fa14bbbc8144b5685ba0c2258e32f8f7279735568f8aa90f22abdd0c9ce",
+    "ui/src/__tests__/contract-balance.ts": "2a860b4a60fe7c4fab3cdaa254ac119da2d6a25cd9d9c05a7d088bad19752060",
+    "ui/src/__tests__/errors.test.ts": "95da1d734f08ca991785139495a510fac39e5dc4083c9811da9b334f3f6cb23f",
+    "ui/src/__tests__/ledger-format.test.ts": "b7546ce92104c44330d2bd509d79fb1c76046d3f8d1d05613bba567e4bd28161",
+    "ui/src/__tests__/private-state.test.ts": "94fb676071989f15897f0f31d4562dc3f2acafbd2dffd2b33e5b76e6b3a4c082",
+    "ui/src/__tests__/providers.test.ts": "4ec81afb26f3e1e25387cedc706d880b3fe75beaffe63a4d98d3ddabe9d2180c",
+    "ui/src/__tests__/setup.ts": "9b328c4843431fa76d8de00008fc159e95f99a840211085ff3b8f25e53d14409",
+    "ui/src/__tests__/tokens.test.ts": "516068c6d4992572ab8908ba87d5f5c76e2409021d05858d7069e295d428f0a4",
+    "ui/src/__tests__/wallet-balances-card.test.tsx": "1d1e10f3ab9e4710db5722da9e4a19c7f2f815997f76ce3b810ac3acbfb4ec73",
+    "ui/src/__tests__/wallet-context.test.tsx": "3b802d0b6448f79f7584968a3d3dfec9af947acec7b71adb90e12825d6f32a55",
+    "ui/src/components/circuit-form.tsx": "28b9f58b6327913f818fa41935ee48de0ea17de31f73db091a125b2b3c2b2ae6",
+    "ui/src/components/deployment-card.tsx": "6515bf13cf4ee92f79ac9cd34f796b35fddd3dce2681e362bcf52c8ed6e0c8f4",
+    "ui/src/components/network-badge.tsx": "076d181df88e548631491f3a5237f40c54452a126bee41816eeb4fb55a9b100c",
+    "ui/src/components/passphrase-card.tsx": "832637cc4ae0b5fa8a651a1357eebbc3338a14415256cd3161a1e1b5f78c79d1",
+    "ui/src/components/proving-settings.tsx": "220e0fa7b7ffe30d4028c6ac417e3e3f09c26bc071b0c7e702712874048c0e50",
+    "ui/src/components/ui/badge.tsx": "1c89ac4469e95e7d808fca38d2eaa3598436f3da5babec4435f0d3aa53452324",
+    "ui/src/components/ui/button.tsx": "c4f7d2faa40a8cc90165625ec3fa8d87b423ccfb0000428e66e154fd9dd18e9c",
+    "ui/src/components/ui/card.tsx": "66a13513ef93b87bfa946d81d93135ea431f8d75e18032d96b8c2bc347687023",
+    "ui/src/components/ui/input.tsx": "e652fd603f017fde7b56d3022a8df37276bd146c17be7b0e22f97170291caff7",
+    "ui/src/components/wallet-balances-card.tsx": "bd0ded32332b9db40cea34e3d570efcfabe655b675791703a2b290c1360f02c2",
+    "ui/src/components/wallet-widget.tsx": "2a424f504aff85be9bd838b74e247bedf82cf0dc22c56fe1fcbddc04c0c9b7c0",
+    "ui/src/hooks/use-contract-state.ts": "ac0ca9b7fd54fd7db5ddde4389175591f48dd15787d88b1900e04a712bc29405",
+    "ui/src/hooks/use-deployment.ts": "19c7d43f3c0130974df6c366a0e11c1ef53a8f8b25ab3c733d49321b181c9399",
+    "ui/src/hooks/use-dust-balance.ts": "db5b4bc47629c1f480da208d551ca7a8e278f9f681d67176c0cf7f20e3b939ea",
+    "ui/src/hooks/use-wallet-balances.ts": "47a466c26f0053928588ff9c974acfa2d37670e33fd38f2cc21a67f7187eee47",
+    "ui/src/hooks/use-wallet.ts": "61f393c9843984bac2254a926d644aab8b1e47aaca099d426a5243a45c9c1d39",
+    "ui/src/index.css": "5040f8930d87ced150301dc5672badf225ef94a62f2897613133e947212faf41",
+    "ui/src/lib/addresses.ts": "e246c58b54c4d0995da6ad0ebad5826f188ee48a2a8d65fd5f37313454c40e0d",
+    "ui/src/lib/circuit-args.ts": "5cae7defdef3789b45ea6564928737a26a891bc2661bbefe252013726b53b83b",
+    "ui/src/lib/coin-book.ts": "faf741b7d424396419c082ad117f1419c8d7124a81e0096dc2fed726d25a7145",
+    "ui/src/lib/errors.ts": "b4f25ffa36ab248e5875d8e5e1569a5a73045bba65bda00f0100cc7974df0403",
+    "ui/src/lib/ledger-format.ts": "5d5c6048b6c25b9caab429767d477432c2a4d0b7ac301984fc47e4a0be1cc7f3",
+    "ui/src/lib/storage.ts": "2a1417fc4de621c920b885f10a0cbab9db3a51bcfca8fc9a12073dfa15acb3ec",
+    "ui/src/lib/tokens.ts": "5a95e0d82b90768065b77c504edabc24d45a7c2d4f640941aed401e918f44012",
+    "ui/src/lib/utils.ts": "4acbc7165a8d54738ff62b51414e772c08fe78434e524e6d8770180d3ba2925f",
+    "ui/src/main.tsx": "c01c2625402ae4c38a022e40be0f6a3e07e638572def73816ee2b140f696e22c",
+    "ui/src/midnight/contract.ts": "58a214c0b7493acac35e024dccba8c2d36f02006789acde150994153279f6ba8",
+    "ui/src/midnight/private-state.ts": "efe711494e6bc05d1df0ebcef71cec84e5ce6c22887b8cd106af21cfefc8ce37",
+    "ui/src/midnight/providers.ts": "1e24db226888387ce1bca4258cafd6c8351aa98d0f93d01924a4129dd99424d0",
+    "ui/src/providers/midnight-providers.tsx": "9cec72db6c498d17a75f53e8e5b46c08fdaf5542d9eb3c0395088d8bf87c935c",
+    "ui/src/providers/wallet-context.tsx": "9f35f68be6e1545ce6fc3242be816944927b52c08b57be83d71d96fd58be9085",
+    "ui/src/vite-env.d.ts": "c977665ca9cccf33abebf92c3589494274cf52026d219e6b3fca616cc294aa1d",
+    "ui/tsconfig.app.json": "f4422000b64024606f77bee5dbb8822f962726314e039b1df968e455fe02a139",
+    "ui/tsconfig.json": "770b4140bbb581e2dfd9ea9946ffc9c75a1d86ba7d2db5f77c83e37cbdf9d808",
+    "ui/tsconfig.node.json": "a9ad0b79cae96e45cb9b8aaca50151ba3f2056eee022ef969132159940d65f75",
+    "ui/vite.config.ts": "936a75704d5f31b1acd6e78d3f78e1ce57208a759d48fc4bee325ea8a259dc5d",
+    "ui/vitest.config.ts": "cebee2df7d9a402b98921e96d5ff3da933bb536ada20be45475b9b0de7a80530",
+    "vitest.config.ts": "899cb206b0c8aefeddf62dcca580f97cfc0c5b3a2581aaf756758b3fd277fa4c"
+  },
+  "packageBase": {
+    "package.json": {
+      "dependencies": {
+        "@midnight-ntwrk/compact-runtime": "0.22.0",
+        "@midnightntwrk/midnight-js-contracts": "6.0.0",
+        "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-level-private-state-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-node-zk-config-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-protocol": "6.0.0",
+        "@midnightntwrk/midnight-js-types": "6.0.0",
+        "@midnightntwrk/midnight-js-utils": "6.0.0",
+        "@midnightntwrk/mnkit-coins": "^0.2.1",
+        "@midnightntwrk/mnkit-sim": "^0.2.1",
+        "@midnightntwrk/mnkit-wallet": "^0.2.1",
+        "@midnightntwrk/testkit-js": "6.0.0",
+        "@midnightntwrk/wallet-sdk": "2.0.1",
+        "pino": "^9.0.0",
+        "pino-pretty": "^13.0.0",
+        "rxjs": "^7.8.2",
+        "ws": "^8.23.0"
+      },
+      "devDependencies": {
+        "@types/node": "^22.0.0",
+        "@types/ws": "^8.5.9",
+        "mnkit": "^0.2.1",
+        "typescript": "^5.7.0",
+        "vite": "6.4.6",
+        "vite-node": "^6.0.0",
+        "vitest": "^5.1.2"
+      },
+      "scripts": {
+        "compile": "mnkit compile",
+        "compile:fast": "mnkit compile --skip-zk",
+        "typecheck": "tsc --noEmit -p .",
+        "test": "NODE_OPTIONS='--experimental-vm-modules' vitest run --exclude 'src/**/*.sim.test.ts'",
+        "test:sim": "vitest run --passWithNoTests .sim.test.ts",
+        "test:local": "MIDNIGHT_NETWORK=local NODE_OPTIONS='--experimental-vm-modules' vitest run --exclude 'src/**/*.sim.test.ts'",
+        "test:preview": "MIDNIGHT_NETWORK=preview NODE_OPTIONS='--experimental-vm-modules' vitest run --exclude 'src/**/*.sim.test.ts'",
+        "test:preprod": "MIDNIGHT_NETWORK=preprod NODE_OPTIONS='--experimental-vm-modules' vitest run --exclude 'src/**/*.sim.test.ts'",
+        "env:up": "docker compose up -d --wait",
+        "env:down": "docker compose down",
+        "proof:up": "docker compose up -d --wait proof-server",
+        "proof:down": "docker compose stop proof-server",
+        "wait:dust": "vite-node scripts/wait-for-dust.ts",
+        "deploy": "mnkit deploy",
+        "deploy:preview": "mnkit deploy --network preview",
+        "deploy:preprod": "mnkit deploy --network preprod",
+        "validate": "mnkit validate",
+        "derive": "mnkit derive",
+        "fund:wallet": "vite-node scripts/fund-wallet.ts",
+        "doctor:preview": "mnkit doctor --network preview",
+        "doctor:preprod": "mnkit doctor --network preprod"
+      },
+      "overrides": {
+        "@midnightntwrk/wallet-sdk": "2.0.1",
+        "@midnightntwrk/ledger-v9": "1.0.2",
+        "@midnightntwrk/onchain-runtime-v4": "4.0.2",
+        "@midnightntwrk/zkir-v3": "3.2.1",
+        "vite-plugin-top-level-await": {
+          "@swc/core": "1.15.47",
+          "uuid": "11.1.1"
+        }
+      },
+      "engines": {
+        "node": ">=22.0.0"
+      }
+    },
+    "ui/package.json": {
+      "dependencies": {
+        "@midnightntwrk/dapp-connector-api": "4.1.0",
+        "@midnightntwrk/midnight-js-contracts": "6.0.0",
+        "@midnightntwrk/midnight-js-dapp-connector-proof-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-fetch-zk-config-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-http-client-proof-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-indexer-public-data-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-level-private-state-provider": "6.0.0",
+        "@midnightntwrk/midnight-js-protocol": "6.0.0",
+        "@midnightntwrk/midnight-js-types": "6.0.0",
+        "@midnightntwrk/midnight-js-utils": "6.0.0",
+        "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
+        "@radix-ui/react-slot": "^1.2.0",
+        "class-variance-authority": "^0.7.1",
+        "clsx": "^2.1.1",
+        "lucide-react": "^0.525.0",
+        "react": "^19.1.0",
+        "react-dom": "^19.1.0",
+        "rxjs": "^7.8.2",
+        "tailwind-merge": "^3.0.0"
+      },
+      "devDependencies": {
+        "@tailwindcss/vite": "^4.1.0",
+        "@testing-library/dom": "^10.4.0",
+        "@testing-library/jest-dom": "^6.6.0",
+        "@testing-library/react": "^16.3.0",
+        "@testing-library/user-event": "^14.6.0",
+        "@types/node": "^22.0.0",
+        "@types/react": "^19.1.0",
+        "@types/react-dom": "^19.1.0",
+        "@vitejs/plugin-react": "^5.2.0",
+        "jsdom": "^29.1.1",
+        "tailwindcss": "^4.1.0",
+        "typescript": "^5.7.0",
+        "vite": "6.4.6",
+        "vite-plugin-node-polyfills": "^0.24.0",
+        "vite-plugin-top-level-await": "^1.6.0",
+        "vite-plugin-wasm": "^3.6.0",
+        "vitest": "^5.1.2"
+      },
+      "scripts": {
+        "copy:zk": "node scripts/copy-zk.mjs",
+        "dev": "npm run copy:zk && vite",
+        "build": "npm run copy:zk && tsc -b && vite build",
+        "preview": "vite preview",
+        "typecheck": "tsc -b",
+        "test:unit": "vitest run"
+      },
+      "engines": {
+        "node": ">=22.0.0"
+      }
+    }
+  },
+  "sources": {
+    "ui/src/midnight/contract.ts": "b5bdfcb5e05cbb71c7e86cf769781a54f088c2d28d8a4211f57a894e41759bb3"
+  }
+}
