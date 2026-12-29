@@ -53,7 +53,7 @@ To put it on a test network there's [docs/test-network.md](docs/test-network.md)
 
 ## How it's tested
 
-- 100 quick tests on the contract and the server. Most of them are me trying to cheat.
+- 103 quick tests on the contract and the server. Most of them are me trying to cheat.
 - 45 on the website code.
 - The whole thing on a real local chain, with a real browser: join, check in, vote, get counted, get removed, replace an organiser.
 - I also have a script that breaks the safety rules one at a time, 99 ways so far, and checks that a test notices. It isn't in this repo yet.

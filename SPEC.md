@@ -42,6 +42,7 @@ People prove they belong to a group and check in to its events, without saying w
 | Using our server to pay for other things | `mustBeOurs`: one call, our contract, our nine actions, no tokens, small fee | server, real chain |
 | Locking up our fee money by repeating calls | `Seen`, five minute fee time limit | server, real chain |
 | Changing someone's call on the way | the member's signature and proof | real chain |
+| A setting sends secrets to somebody else's proof server | `onThisPc` in `src/config.ts`, and the page may only talk to this computer | sim, server |
 | Flooding | per visitor and per day limits, a queue of 20, size limit | server |
 | Stealing the invite from server logs | it sits after the `#`, which browsers don't send, and leaves the address bar once saved | site |
 | Injected scripts on the page | strict content security policy, no outside files | server, site |
