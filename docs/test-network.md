@@ -32,9 +32,11 @@ CHANGE_KEY=2 npm run change-key agree repair-checkIn-preview.json yes
 
 `agree` compares the file with the second person's own build and refuses if it isn't the same rule. So both of you need the same code, and both should read it first. The old rule goes out and the new one comes in within one transaction, so there is never a moment without it.
 
+One thing you can't change like this is the list of fields. The chain keeps data by place and doesn't care about names, so if you swap two `ledger` lines the new rule reads the wrong list, and nothing complains. I tried it on a small contract and the helper became the owner. So `contract/live-layout.json` remembers where everything is, and `repair` and `agree` both refuse when your build doesn't match it. A test tells you even earlier. You want other fields? That's a new contract, put it online as a new group and run `npm run change-key layout` first.
+
 For Preprod do the same with `PREPROD` and `.env.preprod`, plus `BLOCKFROST_PROJECT_ID`. That key is part of the indexer address, so the page never gets the address. It asks our server, which passes on only the page's own questions about our contract (`src/server/indexer.ts`).
 
-Group Pass has been through all of it on Preprod on 30 December 2026, first with wallets run by a script, then by me with Lace. That was before I fixed the votes (it's in the README, first story). The fixed version has been through all of it on a real local chain, not on Preprod yet. Lace signs each step, so give a vote at least 5 minutes.
+Group Pass has been through all of it on Preprod on 30 December 2026, first with wallets run by a script, then by me with Lace. That was before I fixed the votes (it's in the README, first story). The fixed version has been through inviting, checking in, voting and counting there too, but only with wallets run by a script. Lace signs each step, so give a vote at least 5 minutes.
 
 | Setting | Default | |
 |---|---|---|

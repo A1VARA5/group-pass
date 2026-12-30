@@ -1,4 +1,5 @@
 // The fee payer and web server, attacked without a network.
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -121,6 +122,27 @@ describe('the web server', () => {
     const { pay } = await start();
     const r = await pay('{"tx":"abcd"}');
     expect([r.status, await r.json()]).toEqual([200, { txId: 'tx1' }]);
+  });
+
+  it('sends big files zipped, and only once', async () => {
+    const siteDir = mkdtempSync(join(tmpdir(), 'site-')), key = Buffer.alloc(300_000, 'a proving key '), noise = randomBytes(5000);
+    writeFileSync(join(siteDir, 'join.prover'), key); writeFileSync(join(siteDir, 'noise.bin'), noise);
+    const { url } = await start({ siteDir }), get = (f: string, headers: Record<string, string>) => fetch(url + f, { headers });
+    const zipped = await get('/join.prover', { 'accept-encoding': 'gzip' });
+    expect([zipped.headers.get('content-encoding'), zipped.headers.get('vary')]).toEqual(['gzip', 'accept-encoding']);
+    expect(Number(zipped.headers.get('content-length'))).toBeLessThan(key.length / 10);
+    expect(Buffer.from(await zipped.arrayBuffer()).equals(key)).toBe(true);
+    // A browser that can't unzip gets it plain, and what doesn't shrink is never zipped.
+    for (const [f, say, whole] of [['/join.prover', 'identity', key], ['/join.prover', 'gzip;q=0', key], ['/noise.bin', 'gzip', noise]] as const) {
+      const r = await get(f, { 'accept-encoding': say });
+      expect(r.headers.get('content-encoding'), f + say).toBeNull();
+      expect(Buffer.from(await r.arrayBuffer()).equals(whole), f + say).toBe(true);
+    }
+    // Asked again: nothing is sent, unless the file is another one by now.
+    const tag = zipped.headers.get('etag')!, again = await get('/join.prover', { 'if-none-match': tag });
+    expect([again.status, (await again.arrayBuffer()).byteLength]).toEqual([304, 0]);
+    expect(again.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect((await get('/noise.bin', { 'if-none-match': tag })).status).toBe(200);
   });
 
   it('refuses junk before it reaches the wallet', async () => {

@@ -4,6 +4,7 @@
 //   npm run change-key swap <leaving> <coming>    asks for it, and saves a file to send to another holder
 //   npm run change-key repair <action>            asks to put the rule from your own build on the chain, and saves a file too
 //   npm run change-key agree <file>               shows what is in that file
+//   npm run change-key layout                     for a new group only: remembers where your build keeps its data
 //   npm run change-key agree <file> yes           signs it and sends it to the chain
 // Your key comes from .secrets/change-key-mine-<network>.txt, or set CHANGE_KEY=1, 2 or 3 for one the deploy made.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -15,7 +16,7 @@ import { loadEnv } from 'vite';
 import { WebSocket } from 'ws';
 import { changeKeyFor } from '../contract/deploy-args.js';
 import { zkConfigPath } from '../contract/index.js';
-import { mustMatchMyBuild, oneSwap, repair, ruleOf, sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
+import { fieldsOf, mustFitOldData, mustMatchMyBuild, oneSwap, repair, ruleOf, sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
 import { readDeployments } from '../src/deployments.js';
 import { buildProviders, type MemberPassProviders } from '../src/providers.js';
 
@@ -28,14 +29,21 @@ const which = process.env['CHANGE_KEY'] ?? 'mine';
 if (!['1', '2', '3', 'mine'].includes(which)) throw new Error('CHANGE_KEY is 1, 2, 3 or mine');
 const key = changeKeyFor(network, (which === 'mine' ? which : Number(which)) as 1 | 2 | 3 | 'mine');
 
+const readJson = (file: string | URL) => JSON.parse(readFileSync(file, 'utf8'));
+const LAYOUT = new URL('../contract/live-layout.json', import.meta.url), myBuild = () => readJson(`${zkConfigPath}/compiler/contract-info.json`);
+
 /** From contract/managed, so compile first. */
 async function myRule(providers: MemberPassProviders, action: string): Promise<Uint8Array> {
   if (!/^[a-zA-Z]+$/.test(action)) throw new Error('That is not an action of this contract');
+  mustFitOldData(readJson(LAYOUT), myBuild());
   return providers.zkConfigProvider.getVerifierKey(action as never);
 }
 
 if (what === 'mine') {
   console.log(`Send this to a key holder, it is not a secret:\n${signatureVerifyingKey(key).value}`);
+} else if (what === 'layout') {
+  writeFileSync(LAYOUT, `${JSON.stringify(fieldsOf(myBuild()), null, 2)}\n`);
+  console.log('Saved in contract/live-layout.json. Only right for a group you still have to put online.');
 } else if (what === 'who' || (what === 'swap' && first && second) || ((what === 'agree' || what === 'repair') && first)) {
   if (network !== 'local') for (const [k, v] of Object.entries(loadEnv(network, fileURLToPath(new URL('../', import.meta.url)), ''))) process.env[k] ??= v;
   const { getConfig } = await import('../src/config.js');
@@ -73,6 +81,6 @@ if (what === 'mine') {
     }
   } finally { await wallet.stop(); }
 } else {
-  console.log('npm run change-key mine | who | swap <leaving> <coming> | repair <action> | agree <file> [yes]');
+  console.log('npm run change-key mine | who | swap <leaving> <coming> | repair <action> | agree <file> [yes] | layout');
   process.exitCode = 1;
 }

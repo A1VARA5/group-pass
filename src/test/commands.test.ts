@@ -73,6 +73,13 @@ describe.skipIf(network !== 'local')('the commands', () => {
     mkdirSync('test-output', { recursive: true });
     writeFileSync('test-output/swapped.json', JSON.stringify({ ...asked, rule: readFileSync(`${zkConfigPath}/keys/cast.verifier`).toString('hex') } satisfies Change));
     expect(await fails('change-key', ['agree', 'test-output/swapped.json'], '2')).toContain('Your own build makes another rule');
+    // The live contract has two lines the other way round. Neither the one who asks nor the one who agrees gets past that.
+    const layout = 'contract/live-layout.json', live = readFileSync(layout, 'utf8'), [a, b, ...rest] = JSON.parse(live) as string[];
+    writeFileSync(layout, JSON.stringify([b, a, ...rest]));
+    try {
+      expect(await fails('change-key', ['repair', 'setEvent'], '1')).toContain('in another place');
+      expect(await fails('change-key', ['agree', file, 'yes'], '2')).toContain('in another place');
+    } finally { writeFileSync(layout, live); }
     expect(await works('change-key', ['agree', file], '2')).toContain('Nothing is signed yet');
     expect(await works('change-key', ['agree', file, 'yes'], '2')).toContain('Done');
 

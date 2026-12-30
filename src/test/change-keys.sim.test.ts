@@ -2,7 +2,7 @@
 import { sampleSigningKey, signatureVerifyingKey, verifySignature } from '@midnightntwrk/midnight-js-protocol/v9';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { mustMatchMyBuild, oneSwap, repair, sign, swapHolder, type Change, type Swap } from '../change-keys.js';
+import { fieldsOf, mustFitOldData, mustMatchMyBuild, oneSwap, repair, sign, swapHolder, type Change, type Swap } from '../change-keys.js';
 
 const keys = Array.from({ length: 4 }, () => sampleSigningKey());
 const holders = keys.map(signatureVerifyingKey), rules = { committee: holders.slice(0, 3), threshold: 2, counter: 5n };
@@ -63,5 +63,26 @@ describe('putting a repaired rule on the chain', () => {
   });
   it('there has to be something to repair', () => {
     expect(() => repair(address, rules, 'join', good, good)).toThrow('already has');
+  });
+});
+
+describe('a repair must not mix up the data that is already there', () => {
+  // The chain keeps data by place. Swap two lines of the contract and one list is read as the other, without an error.
+  const read = (file: string) => JSON.parse(readFileSync(new URL(`../../contract/${file}`, import.meta.url), 'utf8'));
+  const live = read('live-layout.json') as string[], build = read('managed/member-pass/compiler/contract-info.json') as { ledger: any[] };
+  it('this contract still has every field where the live one has it', () => {
+    // Fails after you touched a ledger line? Fine for a new group: npm run change-key layout. Never for one that is already online.
+    expect(fieldsOf(build)).toEqual(live);
+    expect(() => mustFitOldData(live, build)).not.toThrow();
+  });
+  it('refuses two swapped lines, a new field, a missing one and another type', () => {
+    const [a, b, ...rest] = build.ledger;
+    const swapped = [{ ...b, index: a.index }, { ...a, index: b.index }, ...rest];
+    for (const ledger of [swapped, [...build.ledger, { ...a, name: 'extra', index: 99 }], build.ledger.slice(0, -1), [{ ...a, storage: 'Counter' }, b, ...rest]])
+      expect(() => mustFitOldData(live, { ledger })).toThrow('another place');
+  });
+  it('an old compiler that does not say where things are is not a yes', () => {
+    expect(() => mustFitOldData(live, {} as never)).toThrow('compile');
+    expect(() => mustFitOldData([], { ledger: [] })).toThrow('compile');
   });
 });

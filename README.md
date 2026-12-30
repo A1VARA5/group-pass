@@ -155,7 +155,7 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 206 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 210 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
 `npm audit` will complain about 23 things, none of them high. Most come in with Midnight's own wallet packages. Don't run `npm audit fix --force`, it throws out the Midnight tool this runs on and puts in a really old one.
 

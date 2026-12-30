@@ -55,6 +55,7 @@ People prove they belong to a group and check in to its events, without saying w
 | Changing someone's call on the way | the member's signature and proof | real chain |
 | A setting sends secrets to somebody else's proof server | `onThisPc` in `src/config.ts`, and the page may only talk to this computer | sim, server |
 | Whoever deployed it, or one key holder, replaces the contract's rules | the deploy hands that power to three keys and any two have to sign (`src/change-keys.ts`). Anyone can read the three on the chain | sim, real chain |
+| A repair reads the old data wrongly because two fields swapped places | `contract/live-layout.json` against the new build, for the one who asks and the one who agrees (`mustFitOldData`) | sim, real chain |
 | Flooding | per visitor and per day limits, a queue of 50, size limit, junk doesn't count for the daily limit | server |
 | Stealing the invite from server logs | it sits after the `#`, which browsers don't send, and leaves the address bar once saved | site |
 | Injected scripts on the page | strict content security policy, no outside files | server, site |

@@ -1,7 +1,10 @@
 // The web server: the website, one public settings file, and the fee payer.
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import type { Logger } from 'pino';
 import { allowed, ask, known, live, Unreachable, type Indexer } from './indexer.js';
 import { MayHaveLanded, outOfCoins } from './payer.js';
@@ -11,6 +14,7 @@ const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm',
 };
+const zip = promisify(gzip);
 const MAX_WAITING = 50;
 // The same words as LOST in ui/src/lib/again.ts, which never tries these again.
 const LOST = 'We lost the connection halfway. It may still have worked, so wait a minute and look at this page again before you retry.';
@@ -58,12 +62,13 @@ function txFrom(body: string): Uint8Array {
 
 export function createApp({ logger, limits, pay, settings, connect, indexer, reads, maxLive = 300, siteDir, behindProxy = false }: AppOptions): Server {
   // Every file is listed at the start, so a request can only ever name one of these.
-  const site = new Map<string, Buffer>();
+  const site = new Map<string, { plain: Buffer; tag: string; zipped?: Promise<Buffer | undefined> }>();
   if (siteDir && existsSync(siteDir)) {
     for (const f of readdirSync(siteDir, { recursive: true, withFileTypes: true })) {
       if (!f.isFile()) continue;
       const full = join(f.parentPath, f.name);
-      site.set('/' + relative(siteDir, full).split(sep).join('/'), readFileSync(full));
+      const plain = readFileSync(full);
+      site.set('/' + relative(siteDir, full).split(sep).join('/'), { plain, tag: `"${createHash('sha256').update(plain).digest('base64url')}"` });
     }
   }
   const headers = {
@@ -119,11 +124,21 @@ export function createApp({ logger, limits, pay, settings, connect, indexer, rea
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new Refused('Not found', 404);
     const file = path === '/' ? '/index.html' : path;
-    const content = site.get(file);
-    if (!content) throw new Refused('Not found', 404);
-    res.writeHead(200, {
-      ...headers, 'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+    const found = site.get(file);
+    if (!found) throw new Refused('Not found', 404);
+    const about = {
+      ...headers, etag: found.tag, vary: 'accept-encoding',
       'cache-control': file.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    };
+    // The proving keys are up to 25 MB. The browser keeps them, and asks us only whether they changed.
+    if (req.headers['if-none-match'] === found.tag) return void res.writeHead(304, about).end();
+    // Zipped the first time somebody asks, once per file. They shrink to about a quarter.
+    const small = /\bgzip\b(?!\s*;\s*q=0)/.test(String(req.headers['accept-encoding'] ?? ''))
+      ? await (found.zipped ??= zip(found.plain).then((z) => (z.length < found.plain.length * 0.9 ? z : undefined))) : undefined;
+    const content = small ?? found.plain;
+    res.writeHead(200, {
+      ...about, 'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'content-length': content.length, ...(small ? { 'content-encoding': 'gzip' } : {}),
     }).end(req.method === 'HEAD' ? undefined : content);
   }
 

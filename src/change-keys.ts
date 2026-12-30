@@ -73,6 +73,19 @@ export function mustMatchMyBuild(change: Repair, mine: Uint8Array): void {
   if (!Buffer.from(mine).equals(Buffer.from(change.rule, 'hex'))) throw new Error(`Your own build makes another rule for ${change.action}. Don't agree until you both build from the same code`);
 }
 
+type Field = { name: string; index: number | number[]; exported?: boolean };
+/** Every field of the contract, one line each: its place, its name and what it holds. From the compiler's contract-info.json. */
+export const fieldsOf = ({ ledger }: { ledger: Field[] }): string[] =>
+  ledger.map(({ name, index, exported: _, ...holds }) => `${[index].flat().join('.')} ${name} ${JSON.stringify(holds)}`);
+
+/** A new rule reads the data that is already there, and the chain keeps that by place, not by name. Swap two lines of the
+    contract and the rule reads the wrong list, without an error. Both builds would agree, so comparing rules doesn't show it. */
+export function mustFitOldData(live: string[], build: { ledger: Field[] }): void {
+  if (!Array.isArray(build.ledger) || !build.ledger.length || !live.length) throw new Error("I can't see where the fields are. Run npm run compile again");
+  const mine = fieldsOf(build), wrong = live.length === mine.length ? live.findIndex((f, i) => f !== mine[i]) : Math.min(live.length, mine.length);
+  if (wrong >= 0) throw new Error(`Your contract keeps its data in another place than the live one (contract/live-layout.json): "${live[wrong] ?? 'nothing'}" is now "${mine[wrong] ?? 'nothing'}". Don't repair with this, the rule would read the wrong data`);
+}
+
 export function sign<C extends Change>(change: C, rules: Rules, key: SigningKey): C {
   if (change.counter !== String(rules.counter)) throw new Error('The key holders changed since this was written. Start again');
   const seat = rules.committee.findIndex((h) => same(h, signatureVerifyingKey(key)));
