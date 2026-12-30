@@ -95,6 +95,10 @@ So don't take my word for anything in here either. Run it, change something, see
 
 **A box nobody could read.** In Safari's engine it was white with nearly white text. Every test passed. Look at your own screenshots.
 
+![A dropdown in Safari's engine: a white box with nearly white text in it](docs/fail-white-box.png)
+
+It says "Who leaves". Yeah.
+
 ## Break it
 
 Easy way in: open `contract/member-pass.compact`, delete one of the `assert` rules, then `npm run compile:fast && npm run test:sim`. Something should scream. If nothing does, you found a hole, tell me.
@@ -165,6 +169,6 @@ Take it, change it, sell it, put it in your own thing, you don't have to ask. It
 
 If you learned something from it, just mention me somewhere. I can't force you, but I'd love to see what you made.
 
-Found a hole or have a better way? Tell me or send a pull request, and bring a test that fails without your fix. If it lets someone cheat, message me first and then post it. You found it, so you get to brag about it.
+Found a way to cheat? [Tell me here](SECURITY.md). Want to change something? [Read this first](CONTRIBUTING.md), it's short. And [don't be a dick](CODE_OF_CONDUCT.md).
 
 MANIFESTA: [@MAN1FE5TA on X](https://x.com/MAN1FE5TA), [@sh1nz0u on Telegram](https://t.me/sh1nz0u), `aivara5` on Discord.
