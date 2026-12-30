@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { again, REFUSED } from "./again";
+import { again, BUSY, pause, REFUSED } from "./again";
+import { LOST } from "./pass";
 
 const no = () => new Error("Unexpected error", { cause: new Error(REFUSED) });
 
@@ -30,4 +31,27 @@ it("also makes a new call when the first one landed but failed, like two votes i
   const job = vi.fn().mockRejectedValueOnce(failed()).mockRejectedValueOnce(new Error("Unexpected error", { cause: failed() })).mockResolvedValue("in");
   expect(await again(job, 3, 0)).toBe("in");
   expect(job).toHaveBeenCalledTimes(3);
+});
+it("spreads people out, so a room full of phones doesn't try again at the same moment", () => {
+  expect([pause(1, 7_000, 0), pause(1, 7_000, 1), pause(3, 7_000, 0), pause(3, 7_000, 1)]).toEqual([3_500, 10_500, 10_500, 31_500]);
+  expect(new Set(Array.from({ length: 20 }, () => pause(2, 7_000))).size).toBeGreaterThan(15);
+});
+it("waits for its turn when the server is busy, and says so if that never comes", async () => {
+  const job = vi.fn().mockRejectedValueOnce(new Error("x", { cause: new Error(BUSY) })).mockResolvedValue("in");
+  expect(await again(job, 3, 0)).toBe("in");
+  await expect(again(vi.fn().mockRejectedValue(new Error(BUSY)), 2, 0)).rejects.toThrow(BUSY);
+});
+it("finds the reason in a list of errors too, and never repeats a call that may have worked", async () => {
+  const listed = (m: string) => Object.assign(new Error("x", { cause: new Error("Failed to fetch") }), { errors: [new Error("y", { cause: new Error(m) })] });
+  const job = vi.fn().mockRejectedValueOnce(listed(REFUSED)).mockResolvedValue("in");
+  expect(await again(job, 3, 0)).toBe("in");
+  const lost = vi.fn().mockRejectedValue(listed(LOST));
+  await expect(again(lost, 3, 0)).rejects.toThrow("x");
+  expect(lost).toHaveBeenCalledTimes(1);
+});
+it("waits when the proof server is full, because nothing was sent yet", async () => {
+  for (const words of ['Failed Proof Server response: url="http://127.0.0.1:6300/prove", code="429", status="Too Many Requests"', "Failed to prove: Job Queue full"]) {
+    const job = vi.fn().mockRejectedValueOnce(new Error("proveTx rejected the transaction", { cause: new Error(words) })).mockResolvedValue("in");
+    expect(await again(job, 3, 0)).toBe("in");
+  }
 });

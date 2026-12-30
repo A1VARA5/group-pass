@@ -1,5 +1,6 @@
+import { ProviderFailedError, SubmitRejectionUndiagnosedError } from "@midnightntwrk/midnight-js-contracts";
 import { describe, expect, it } from "vitest";
-import { eventId, eventName, inviteFrom, inviteLink, plainReason, readLink } from "./pass";
+import { LOST, eventId, eventName, inviteFrom, inviteLink, plainReason, readLink } from "./pass";
 
 describe("event names", () => {
   it("survive the trip to the chain and back", () => {
@@ -52,7 +53,8 @@ describe("error messages", () => {
     for (const m of ["Access to wallet api denied", "User rejected transaction", "The user did not approve this"]) expect(plainReason(new Error(m))).toContain("You said no");
   });
   it("tell a busy proof server from a missing one", () => {
-    expect(plainReason(new Error("Failed Proof Server response: Job Queue full"))).toBe("Too many proofs at once. Wait a few seconds, then try again.");
+    for (const m of ["Failed Proof Server response: Job Queue full", 'Failed Proof Server response: url="http://127.0.0.1:6300/prove", code="429", status="Too Many Requests"'])
+      expect(plainReason(new Error(m))).toBe("Too many proofs at once. Wait a few seconds, then try again.");
     expect(plainReason(new Error('Proof Server request failed: url="http://127.0.0.1:6300/check"'))).toContain("The proof could not be made");
   });
   it("don't mistake other words for a proof", () => {
@@ -62,5 +64,20 @@ describe("error messages", () => {
     expect(plainReason({ _id: "FiberFailure", message: "", cause: { _tag: "Fail", failure: { message: "User rejected transaction" } } })).toContain("You said no");
     const loop: { cause?: unknown } = {}; loop.cause = loop;
     expect(plainReason(loop)).toContain("did not work");
+  });
+});
+describe("when our server dies halfway", () => {
+  // Both seen on 30 December 2026 after killing the server during a payment. The second one is what comes when the
+  // record can't be read either: the reason is in `errors` then, and `cause` is only about the reading.
+  const plain = (cause: Error) => new ProviderFailedError("submitTx" as never, "setEvent" as never, cause);
+  const blind = (cause: Error) => new SubmitRejectionUndiagnosedError({ kind: "transaction", circuitId: "setEvent", networkVersion: "v9" } as never, plain(cause) as never, { reason: "network-version-read-failed", networkVersionReadFailure: new TypeError("Failed to fetch") } as never);
+  it("never says you said no in your wallet", () => {
+    for (const wrapped of [plain, blind]) {
+      expect(plainReason(wrapped(new TypeError("fetch failed")))).not.toContain("You said no");
+      expect(plainReason(wrapped(new Error("User rejected the request")))).toContain("You said no");
+    }
+  });
+  it("says that it may still have worked", () => {
+    for (const wrapped of [plain, blind]) expect(plainReason(wrapped(new Error(LOST)))).toBe(LOST);
   });
 });

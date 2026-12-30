@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createUnprovenCallTx, deployContract, submitCallTx, submitRemoveVerifierKeyTx, type DeployedContract, type Ledger9ContractProviders } from '@midnightntwrk/midnight-js-contracts';
+import { deployContract, submitRemoveVerifierKeyTx, type DeployedContract, type Ledger9ContractProviders } from '@midnightntwrk/midnight-js-contracts';
 import { ContractOperationVersion, LedgerParameters, MaintenanceUpdate, sampleSigningKey, signatureVerifyingKey, signData, Transaction, VerifierKeyRemove, type SigningKey } from '@midnightntwrk/midnight-js-protocol/v9';
 import { MidnightWalletProvider, startWallet, syncWallet } from '@midnightntwrk/mnkit-wallet';
 import type { EnvironmentConfiguration } from '@midnightntwrk/testkit-js';
@@ -13,6 +13,7 @@ import { WebSocket } from 'ws';
 import { CompiledMemberPassContract, ledger, pureCircuits, zkConfigPath, type Contract } from '../../contract/index.js';
 import { createMemberPassPrivateState, randomSecret, type MemberPassPrivateState } from '../../contract/witnesses.js';
 import { anyBox, askUntil, findTotal } from '../../contract/count.js';
+import { roomyCall, roomyTx, type RoomyOptions } from '../../contract/roomy.js';
 import { getConfig } from '../config.js';
 import { again } from '../../ui/src/lib/again.js';
 import { askToPay, freeProviders, lockWithoutFee } from '../free-user.js';
@@ -54,11 +55,11 @@ describe(`Member pass (${network})`, () => {
   const be = (who: string, state: MemberPassPrivateState, at = address) => free.privateStateProvider.forContract(at as never).set(who, state);
   const options = (who: string, circuitId: string, args: unknown[] = [], at = address) =>
     ({ compiledContract: CompiledMemberPassContract, contractAddress: at, privateStateId: who, circuitId, args }) as never;
-  const call = (who: string, circuitId: string, ...args: unknown[]) => submitCallTx(free as Ledger9ContractProviders<Contract>, options(who, circuitId, args));
+  const call = (who: string, circuitId: string, ...args: unknown[]) => roomyCall(free, options(who, circuitId, args) as unknown as RoomyOptions);
   /** A finished, proven call that nobody has paid for yet. */
   const prepare = async (who: string, circuitId: string, args: unknown[] = [], at = address): Promise<Uint8Array> => {
-    const made = await createUnprovenCallTx(free as never, options(who, circuitId, args, at)) as unknown as { private: { unprovenTx: never } };
-    return (await lockWithoutFee(member, (await free.proofProvider.proveTx(made.private.unprovenTx)).serialize())).serialize();
+    const made = await roomyTx(free, options(who, circuitId, args, at) as unknown as RoomyOptions);
+    return (await lockWithoutFee(member, (await free.proofProvider.proveTx(made as never)).serialize())).serialize();
   };
   const deploy = async () => {
     const d = await deployContract(rich as Ledger9ContractProviders<Contract>, {
@@ -69,7 +70,7 @@ describe(`Member pass (${network})`, () => {
   };
 
   beforeAll(async () => {
-    payer = await startWallet(logger, env, { network, faucet: config.faucet, syncTimeoutMs: 600_000 });
+    payer = await startWallet(logger, env, { network, ...(network === 'local' ? { role: 'CHARLIE' } : {}), faucet: config.faucet, syncTimeoutMs: 600_000 });
     member = await MidnightWalletProvider.build(logger, env, { kind: 'seed', value: randomBytes(32).toString('hex') });
     await member.start();
     await syncWallet(logger, member.wallet);
@@ -128,14 +129,8 @@ describe(`Member pass (${network})`, () => {
     const count = async () => (await read()).checkIns.lookup(PARTY).read();
     await askToPay(url, ready[0]!);
     await expect.poll(count, { timeout: 60_000, interval: 1000 }).toBe(1n);
-    // Ben's proof is now from before Anna's stamp. The page does the same as this: old proof first, then a new one.
-    let tries = 0;
-    await again(async () => {
-      if (tries++ > 0) return void await call('ben', 'checkIn', PARTY);
-      const answer = await askToPay(url, ready[1]!).then(() => 'in', (e: Error) => e.message);
-      console.log('OLD PROOF:', answer);
-      if (answer !== 'in') throw new Error(answer);
-    });
+    // Ben's proof is from before Anna's stamp. Without the room in roomy.ts the chain refused it here.
+    await askToPay(url, ready[1]!);
     await expect.poll(count, { timeout: 60_000, interval: 1000 }).toBe(2n);
   });
 

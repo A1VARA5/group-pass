@@ -35,6 +35,8 @@ button:active:not(:disabled) { transform: scale(0.97); }
 button:disabled { background: var(--night-2); color: var(--soft); cursor: default; }
 label { display: grid; gap: 0.35rem; width: 100%; }
 input:not([type="radio"]), select { font: inherit; width: 100%; color: var(--pale); background: var(--night-2); border: 1px solid #7565ab; border-radius: 0.5rem; padding: 0.65rem 0.85rem; min-height: 2.9rem; caret-color: var(--book); }
+/* Without this the engine in Safari draws its own white box, with our pale text on it. */
+select { appearance: none; padding-right: 2.4rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23e6e0fa' stroke-width='2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 0.9rem center; background-size: 0.75rem; }
 input::placeholder { color: var(--soft); }
 .row { display: flex; align-items: end; gap: 0.75rem; width: 100%; }
 .row button { flex: none; }

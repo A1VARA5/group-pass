@@ -21,15 +21,24 @@ CHANGE_KEY=2 npm run change-key agree swap-key-preview.json
 
 `agree` shows who goes out and who comes in, then sends it. `CHANGE_KEY=1 npm run change-key who` shows the three that are on the chain right now.
 
+If a rule ever has to be replaced, for example because Midnight changed its proof system, build the new one with `npm run compile` and then two of the three do this:
+
+```bash
+CHANGE_KEY=1 npm run change-key repair checkIn
+CHANGE_KEY=2 npm run change-key agree repair-checkIn-preview.json
+```
+
+`agree` compares the file with the second person's own build and refuses if it isn't the same rule. So both of you need the same code, and both should read it first. The old rule goes out and the new one comes in within one transaction, so there is never a moment without it.
+
 For Preprod do the same with `PREPROD` and `.env.preprod`, plus `BLOCKFROST_PROJECT_ID`. That key is part of the indexer address, so the page never gets the address. It asks our server, which passes on only the page's own questions about our contract (`src/server/indexer.ts`).
 
-I've done the Preprod steps with Member Pass, the smaller app this grew out of. Group Pass itself has only been on a local chain so far.
+I've done the Preprod steps with Lace on Member Pass, the smaller app this grew out of. Group Pass has been through all of it on Preprod on 30 December 2026, with wallets run by a script and not with Lace yet.
 
 | Setting | Default | |
 |---|---|---|
 | `PORT`, `HOST` | 8080, 127.0.0.1 | |
-| `PER_VISITOR_PER_HOUR` | 20 | calls the server pays for |
+| `PER_VISITOR_PER_HOUR` | 100 | calls the server pays for. A room on one Wi-Fi is one visitor, so set it above your number of guests |
 | `PER_DAY` | 500 | the same, for everyone together |
-| `READS_PER_VISITOR_PER_HOUR` | 3000 | reading the chain through the server |
+| `READS_PER_VISITOR_PER_HOUR` | 15000 | reading the chain through the server |
 | `READS_PER_DAY` | 40000 | keep it under your Blockfrost plan |
 | `BEHIND_PROXY` | false | `true` only behind your own proxy that sets `X-Forwarded-For` |

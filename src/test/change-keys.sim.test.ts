@@ -1,16 +1,18 @@
 // The three keys that can change the rules, without a chain. The real chain counts them in member-pass.test.ts.
 import { sampleSigningKey, signatureVerifyingKey, verifySignature } from '@midnightntwrk/midnight-js-protocol/v9';
 import { describe, expect, it } from 'vitest';
-import { sign, swapHolder, type Change } from '../change-keys.js';
+import { readFileSync } from 'node:fs';
+import { mustMatchMyBuild, repair, sign, swapHolder, type Change, type Swap } from '../change-keys.js';
 
 const keys = Array.from({ length: 4 }, () => sampleSigningKey());
 const holders = keys.map(signatureVerifyingKey), rules = { committee: holders.slice(0, 3), threshold: 2, counter: 5n };
+const rulesFile = JSON.parse(readFileSync(new URL('./rules.json', import.meta.url), 'utf8')) as Record<'join' | 'cast' | 'setEvent', string>;
 const address = '11'.repeat(32), fresh = holders[3]!.value;
 
 describe('the keys that can change the rules', () => {
   it('two holders sign the same change, also after it was sent around as text', () => {
     const asked = sign(swapHolder(address, rules, holders[2]!.value, fresh), rules, keys[0]!);
-    const agreed = sign(JSON.parse(JSON.stringify(asked)) as Change, rules, keys[1]!);
+    const agreed = sign(JSON.parse(JSON.stringify(asked)) as Swap, rules, keys[1]!);
     expect(agreed.signed.map(([seat]) => seat)).toEqual([0, 1]);
     expect(agreed.holders.map((h) => h.value)).toEqual([holders[0]!.value, holders[1]!.value, fresh]);
   });
@@ -30,5 +32,31 @@ describe('the keys that can change the rules', () => {
   it('there are always three different holders', () => {
     expect(() => swapHolder(address, rules, holders[2]!.value, holders[0]!.value)).toThrow('three different');
     expect(() => swapHolder(address, rules, fresh, holders[0]!.value)).toThrow('does not hold a key');
+  });
+});
+
+describe('putting a repaired rule on the chain', () => {
+  // Real ones from the compiler, the ledger refuses anything else. They only stand in for "old" and "new" here.
+  const [good, old, other] = [rulesFile.join, rulesFile.cast, rulesFile.setEvent].map((r) => new Uint8Array(Buffer.from(r, 'hex'))) as [Uint8Array, Uint8Array, Uint8Array];
+  it('two holders sign the same repair, also after it was sent around as text', () => {
+    const asked = sign(repair(address, rules, 'join', old, good), rules, keys[0]!);
+    expect(sign(JSON.parse(JSON.stringify(asked)) as Change, rules, keys[1]!).signed.map(([seat]) => seat)).toEqual([0, 1]);
+  });
+  it('a signature only fits that action, that rule and that contract', () => {
+    const values = [repair(address, rules, 'join', old, good), repair(address, rules, 'cast', old, good), repair(address, rules, 'join', old, other), repair(address, rules, 'join', undefined, good), repair('22'.repeat(32), rules, 'join', old, good)]
+      .map((c) => sign(c, rules, keys[0]!).signed[0]![1].value);
+    expect(new Set(values).size).toBe(5);
+  });
+  it('nobody agrees to a rule their own computer did not build', () => {
+    const asked = repair(address, rules, 'join', old, good);
+    expect(() => mustMatchMyBuild(asked, good)).not.toThrow();
+    expect(() => mustMatchMyBuild(asked, old)).toThrow('Your own build');
+    expect(() => mustMatchMyBuild(asked, new Uint8Array([...good, 0]))).toThrow('Your own build');
+  });
+  it('junk is not a rule', () => {
+    expect(() => sign(repair(address, rules, 'join', old, new Uint8Array([1, 2, 3])), rules, keys[0]!)).toThrow('verifier-key');
+  });
+  it('there has to be something to repair', () => {
+    expect(() => repair(address, rules, 'join', good, good)).toThrow('already has');
   });
 });

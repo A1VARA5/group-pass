@@ -2,40 +2,70 @@
 // organisers. So right after the deploy it goes to three people, and any two of them have to sign.
 // Two can repair the contract when Midnight changes its proof system. One can do nothing.
 import { submitTx } from '@midnightntwrk/midnight-js-contracts';
-import { ContractMaintenanceAuthority, Intent, MaintenanceUpdate, ReplaceAuthority, signatureVerifyingKey, signData, Transaction, type Signature, type SignatureVerifyingKey, type SigningKey } from '@midnightntwrk/midnight-js-protocol/v9';
+import { ContractMaintenanceAuthority, ContractOperationVersion, ContractOperationVersionedVerifierKey, Intent, MaintenanceUpdate, ReplaceAuthority, signatureVerifyingKey, signData, Transaction, VerifierKeyInsert, VerifierKeyRemove, type Signature, type SignatureVerifyingKey, type SigningKey } from '@midnightntwrk/midnight-js-protocol/v9';
 import { ContractState } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
 import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import type { MemberPassProviders } from './providers.js';
 
 export const NEEDED = 2;
 type Rules = Pick<ContractMaintenanceAuthority, 'committee' | 'threshold' | 'counter'>;
-/** Three new key holders, and who signed for them so far. Safe to send to each other, nothing in it is secret. */
-export type Change = { address: string; counter: string; holders: SignatureVerifyingKey[]; signed: [seat: number, signature: Signature][] };
+type Asked = { address: string; counter: string; signed: [seat: number, signature: Signature][] };
+/** Three new key holders, and who signed for them so far. */
+export type Swap = Asked & { holders: SignatureVerifyingKey[] };
+/** One action of the contract gets a new rule, the way the compiler wrote it (a verifier key, as hex). */
+export type Repair = Asked & { action: string; rule: string; replaces: boolean };
+/** Safe to send to each other, nothing in it is secret. */
+export type Change = Swap | Repair;
 
 const same = (a: SignatureVerifyingKey, b: SignatureVerifyingKey) => a.tag === b.tag && a.value === b.value;
 
 /** Who can change the rules, as the chain has it. Anyone can read this. */
-export async function whoCanChange(providers: Pick<MemberPassProviders, 'publicDataProvider'>, address: string): Promise<ContractMaintenanceAuthority> {
+export const whoCanChange = async (providers: Pick<MemberPassProviders, 'publicDataProvider'>, address: string): Promise<ContractMaintenanceAuthority> =>
+  (await stateOf(providers, address)).maintenanceAuthority as ContractMaintenanceAuthority;
+
+/** The rule the chain uses for one action, or nothing if the action is switched off. */
+export const ruleOf = async (providers: Pick<MemberPassProviders, 'publicDataProvider'>, address: string, action: string): Promise<Uint8Array | undefined> =>
+  (await stateOf(providers, address)).operation(action)?.verifierKey;
+
+async function stateOf(providers: Pick<MemberPassProviders, 'publicDataProvider'>, address: string): Promise<ContractState> {
   const read = await providers.publicDataProvider.queryContractState(address as never);
   if (read === null || read.contractState.era !== 'v9') throw new Error('contract state not found');
-  return read.contractState.deserialize({ v9: ContractState }).maintenanceAuthority as ContractMaintenanceAuthority;
+  return read.contractState.deserialize({ v9: ContractState });
 }
 
-function updateOf({ address, counter, holders }: Pick<Change, 'address' | 'counter' | 'holders'>): MaintenanceUpdate {
+function updateOf(change: Change): MaintenanceUpdate {
+  const { address, counter } = change;
+  if ('rule' in change) {
+    const put = new VerifierKeyInsert(change.action, new ContractOperationVersionedVerifierKey('v4', Buffer.from(change.rule, 'hex')));
+    // The chain wants the old one gone first. Both are in one step, so there is never a moment without a rule.
+    return new MaintenanceUpdate(address, change.replaces ? [new VerifierKeyRemove(change.action, new ContractOperationVersion('v4')), put] : [put], BigInt(counter));
+  }
+  const { holders } = change;
   if (holders.length !== 3 || holders.some((h, i) => holders.findIndex((x) => same(x, h)) !== i)) throw new Error('It takes three different key holders');
   const now = BigInt(counter);
   return new MaintenanceUpdate(address, [new ReplaceAuthority(new ContractMaintenanceAuthority(holders, NEEDED, now + 1n))], now);
 }
 
 /** Puts one new holder in place of an old one. Nobody has signed it yet. */
-export function swapHolder(address: string, rules: Rules, leaving: string, coming: string): Change {
+export function swapHolder(address: string, rules: Rules, leaving: string, coming: string): Swap {
   if (!rules.committee.some((h) => h.value === leaving)) throw new Error('The one who leaves does not hold a key');
-  const change = { address, counter: String(rules.counter), signed: [], holders: rules.committee.map((h) => (h.value === leaving ? { tag: h.tag, value: coming } : h)) };
+  const change: Swap = { address, counter: String(rules.counter), signed: [], holders: rules.committee.map((h) => (h.value === leaving ? { tag: h.tag, value: coming } : h)) };
   updateOf(change);
   return change;
 }
 
-export function sign(change: Change, rules: Rules, key: SigningKey): Change {
+/** Puts the rule from my own build on the chain. Nobody has signed it yet. */
+export function repair(address: string, rules: Rules, action: string, now: Uint8Array | undefined, mine: Uint8Array): Repair {
+  if (now && Buffer.from(now).equals(mine)) throw new Error(`The chain already has this rule for ${action}`);
+  return { address, counter: String(rules.counter), signed: [], action, rule: Buffer.from(mine).toString('hex'), replaces: now !== undefined };
+}
+
+/** Before agreeing: a bad rule could let anybody in, and you can't see that by looking at it. So build it yourself. */
+export function mustMatchMyBuild(change: Repair, mine: Uint8Array): void {
+  if (!Buffer.from(mine).equals(Buffer.from(change.rule, 'hex'))) throw new Error(`Your own build makes another rule for ${change.action}. Don't agree until you both build from the same code`);
+}
+
+export function sign<C extends Change>(change: C, rules: Rules, key: SigningKey): C {
   if (change.counter !== String(rules.counter)) throw new Error('The key holders changed since this was written. Start again');
   const seat = rules.committee.findIndex((h) => same(h, signatureVerifyingKey(key)));
   if (seat < 0) throw new Error('This key is not one of the three');
@@ -53,6 +83,11 @@ export async function submit(providers: MemberPassProviders, update: Maintenance
 export async function sendChange(providers: MemberPassProviders, change: Change): Promise<void> {
   await submit(providers, change.signed.reduce((u, [seat, signature]) => u.addSignature(BigInt(seat), signature), updateOf(change)));
   // Look at the chain, not at our own answer.
+  if ('rule' in change) {
+    const rule = await ruleOf(providers, change.address, change.action);
+    if (!rule || !Buffer.from(rule).equals(Buffer.from(change.rule, 'hex'))) throw new Error('The chain does not have the new rule');
+    return;
+  }
   const now = await whoCanChange(providers, change.address);
   if (now.threshold !== NEEDED || now.committee.length !== 3 || !now.committee.every((h, i) => same(h, change.holders[i]!))) throw new Error('The chain does not have these three key holders');
 }

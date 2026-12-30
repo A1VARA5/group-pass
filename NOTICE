@@ -1,0 +1,8 @@
+Group Pass
+Made by MANIFESTA, https://github.com/A1VARA5/group-pass
+
+If you share this or something made from it, keep this file.
+
+Parts of the project setup and src/server/payer.ts started from Midnight's own
+code (mnkit and midnight-examples), Apache License 2.0, and were
+changed. Midnight didn't make or approve this app.

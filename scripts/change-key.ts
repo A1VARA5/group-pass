@@ -1,7 +1,8 @@
-// The three keys that can change the contract's rules. Two holders together put a new one in.
+// The three keys that can change the contract's rules. Two holders together swap a holder or repair an action.
 //   npm run change-key mine                       makes your own key and prints its public half
 //   npm run change-key who                        shows the three on the chain right now
 //   npm run change-key swap <leaving> <coming>    asks for it, and saves a file to send to another holder
+//   npm run change-key repair <action>            asks to put the rule from your own build on the chain, and saves a file too
 //   npm run change-key agree <file>               signs that file and sends it to the chain
 // Your key comes from .secrets/change-key-mine-<network>.txt, or set CHANGE_KEY=1, 2 or 3 for one the deploy made.
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -13,9 +14,9 @@ import { loadEnv } from 'vite';
 import { WebSocket } from 'ws';
 import { changeKeyFor } from '../contract/deploy-args.js';
 import { zkConfigPath } from '../contract/index.js';
-import { sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
+import { mustMatchMyBuild, repair, ruleOf, sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
 import { readDeployments } from '../src/deployments.js';
-import { buildProviders } from '../src/providers.js';
+import { buildProviders, type MemberPassProviders } from '../src/providers.js';
 
 // @ts-expect-error the indexer client looks for a browser WebSocket
 globalThis.WebSocket = WebSocket;
@@ -26,10 +27,16 @@ const which = process.env['CHANGE_KEY'] ?? 'mine';
 if (!['1', '2', '3', 'mine'].includes(which)) throw new Error('CHANGE_KEY is 1, 2, 3 or mine');
 const key = changeKeyFor(network, (which === 'mine' ? which : Number(which)) as 1 | 2 | 3 | 'mine');
 
+/** From contract/managed, so compile first. */
+async function myRule(providers: MemberPassProviders, action: string): Promise<Uint8Array> {
+  if (!/^[a-zA-Z]+$/.test(action)) throw new Error('That is not an action of this contract');
+  return providers.zkConfigProvider.getVerifierKey(action as never);
+}
+
 if (what === 'mine') {
   console.log(`Send this to a key holder, it is not a secret:\n${signatureVerifyingKey(key).value}`);
-} else if (what === 'who' || (what === 'swap' && first && second) || (what === 'agree' && first)) {
-  for (const [k, v] of Object.entries(loadEnv(network, fileURLToPath(new URL('../', import.meta.url)), ''))) process.env[k] ??= v;
+} else if (what === 'who' || (what === 'swap' && first && second) || ((what === 'agree' || what === 'repair') && first)) {
+  if (network !== 'local') for (const [k, v] of Object.entries(loadEnv(network, fileURLToPath(new URL('../', import.meta.url)), ''))) process.env[k] ??= v;
   const { getConfig } = await import('../src/config.js');
   const config = getConfig(), logger = pino({ level: 'warn' });
   const address = readDeployments(network)?.contracts['member-pass']?.address;
@@ -43,16 +50,25 @@ if (what === 'mine') {
       const file = `swap-key-${network}.json`;
       writeFileSync(file, JSON.stringify(sign(swapHolder(address, rules, first, second!), rules, key), null, 2), { flag: 'wx' });
       console.log(`Saved in ${file}. Send it to another key holder.`);
+    } else if (what === 'repair') {
+      const mine = await myRule(providers, first!), file = `repair-${first}-${network}.json`;
+      writeFileSync(file, JSON.stringify(sign(repair(address, rules, first!, await ruleOf(providers, address, first!), mine), rules, key), null, 2), { flag: 'wx' });
+      console.log(`Saved in ${file}. Send it to another key holder, they need the same code as you.`);
     } else {
-      const change = JSON.parse(readFileSync(first, 'utf8')) as Change;
+      const change = JSON.parse(readFileSync(first!, 'utf8')) as Change;
       if (change.address !== address) throw new Error('This is about another contract');
-      const now = rules.committee.map((h) => h.value), next = change.holders.map((h) => h.value);
-      console.log('Goes out:', now.filter((h) => !next.includes(h)).join(), '\nComes in:', next.filter((h) => !now.includes(h)).join());
+      if ('rule' in change) {
+        mustMatchMyBuild(change, await myRule(providers, change.action));
+        console.log(`Repairs: ${change.action}. The new rule is the same as the one this computer built.`);
+      } else {
+        const now = rules.committee.map((h) => h.value), next = change.holders.map((h) => h.value);
+        console.log('Goes out:', now.filter((h) => !next.includes(h)).join(), '\nComes in:', next.filter((h) => !now.includes(h)).join());
+      }
       await sendChange(providers, sign(change, rules, key));
-      console.log('Done. The chain has the new three.');
+      console.log('Done. The chain has it.');
     }
   } finally { await wallet.stop(); }
 } else {
-  console.log('npm run change-key mine | who | swap <leaving> <coming> | agree <file>');
+  console.log('npm run change-key mine | who | swap <leaving> <coming> | repair <action> | agree <file>');
   process.exitCode = 1;
 }

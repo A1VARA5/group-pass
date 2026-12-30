@@ -118,7 +118,9 @@ Votes go into 16 boxes, and the page picks one at random. With a single box, two
 - The public side is up to 8 seconds behind. An open page asks about 450 times an hour, only while someone looks at it.
 - 65,536 joins at most, ever. Limits are per server process, so run one.
 - A flood from many addresses can use up the daily free limit. Members can then wait or pay their own fee in another client.
-- The server can only pay for as many calls at once as its wallet has DUST coins. After that people read "Very busy, please try again in a minute".
+- The server can only pay for as many calls at once as its wallet has DUST coins. With none free the line waits for the next one to come back, and only after about two minutes of that do people read "Very busy, please try again in a minute".
+- When the network gives no clear answer about a call, the page says it may still have worked and never tries again by itself. The fee money for it stays reserved for five minutes at most.
+- A call carries a bigger work budget than it needs, enough for 20 others landing first (`contract/roomy.ts`). If many more than that land between making a proof and sending it, the chain refuses it and the page makes a new one by itself.
 - If two of the three change keys get lost, nobody can ever repair the contract. If Midnight then changes its proof system, the group has to start again on a new one.
 - There's room for about one more action. A contract has to fit in one block when it goes online, and this one uses 29,358 bytes of the roughly 32,000 one transaction gets.
 - Not audited. Test networks only.

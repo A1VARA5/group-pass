@@ -1,66 +1,94 @@
 # Group Pass
 
 [![checks](https://github.com/A1VARA5/group-pass/actions/workflows/checks.yml/badge.svg)](https://github.com/A1VARA5/group-pass/actions/workflows/checks.yml)
+[![free, Apache 2.0](https://img.shields.io/badge/free-Apache%202.0-3fb950)](LICENSE)
+[![built on Midnight](https://img.shields.io/badge/built%20on-Midnight-6f42c1)](https://midnight.network)
+[![Compact 0.37.0](https://img.shields.io/badge/Compact-0.37.0-6f42c1)](https://docs.midnight.network)
+[![a test app, break it](https://img.shields.io/badge/a%20test%20app-break%20it-d29922)](docs/test-network.md)
+[![not audited yet](https://img.shields.io/badge/audited-not%20yet-d29922)](SPEC.md)
+[![say hi on X](https://img.shields.io/badge/say%20hi-%40MAN1FE5TA-000000?logo=x)](https://x.com/MAN1FE5TA)
+[![or on Telegram](https://img.shields.io/badge/or%20here-%40sh1nz0u-26A5E4?logo=telegram&logoColor=white)](https://t.me/sh1nz0u)
 
-You turn up to an event and check in. Everyone can see that a member came. Nobody can see it was you, not even the people running it.
+This is a test app, not a product. I made it to learn how to build on [Midnight](https://midnight.network), then spent most of my time trying to break it. It's all here so you can copy it, learn from it and break it more than I did.
 
-Voting is the fun bit. Your answer gets sealed and nobody opens it, ever. Two organisers get the total out without opening a single vote, and the contract checks they didn't lie. Yes, that sounds made up. No, I didn't invent the maths, it's called ElGamal and it's from 1985.
+What it does: you check in at an event and vote on stuff, and nobody can see it was you. Not the public, not even the people running it.
 
-It runs on [Midnight](https://midnight.network), a blockchain where you can prove something is true without showing the thing itself. I built this to learn it properly, and I'm sharing it because most of what I learned came from breaking it.
-
-**Test networks only, and nobody outside has checked it yet.** Copy from it, learn from it, just don't run your country's election on it.
+**Test networks only. Nobody outside has checked it, so please don't run anything serious on it.**
 
 ![Left: what only you see, a member who voted. Right: what everyone sees, three sealed votes and no names](docs/voted.png)
 
-The purple side is yours and stays on your computer. The green side is all the public gets.
+Purple is your side and stays on your computer. Green is all everyone else gets.
 
-## What it does
+## Don't trust AI too much. Or me
 
-- Three organisers run it. Any of them can send invite links, and each link works once.
-- Members join, check in to events and vote yes or no.
-- Members need a wallet but no money in it, the app pays the fees.
-- Counting a vote takes two organisers, so one of them can be on holiday.
-- Kicking somebody out takes two as well, and their old proofs stop working too.
-- If one organiser's link gets stolen, the other two can lock the thief out.
-- Changing the rules takes two of three key holders. I can't do it alone either.
+Ask any AI if your contract is safe and it'll say yes, very nicely. Tests can lie to you as well. I had 179 of them, all green, and then I put 20 people on it at the same time and 14 couldn't get in. lol
 
-## Holes I fell into, so you don't have to
+So don't take my word for anything in here either. Run it, change something, see if it falls over. That's the whole point of this repo.
 
-**One voter, one very secret result.** My first count was happy to open a vote with one person in it. Result: yes 1, no 0. Great secret. Now it takes at least 3 votes, and the contract checks that before any organiser gives their part, because a part is public forever.
+## Stuff that went wrong, so you can skip it
 
-**The same stamp in two groups.** Your check in leaves a stamp that nobody can link to you. Except mine didn't have the group in it. Use the same secret in two groups that both have an event called "Meetup" and you get the same stamp twice, so anyone can see it's one person. My page makes a new secret for every group, so it never bit anybody, but the contract shouldn't count on that. All my tests passed, by the way. [MIP-0021](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/main/mips/mip-0021-domain-separation.md) says to put the contract's own address in the hash, and now it's in there. So read the boring documents.
+**20 people press the button, 6 get in.** Every call has a work budget, and by default you get exactly what you need right now. Someone else lands first, you need a tiny bit more, and the chain says no. So now every call takes some spare. Steal it from [contract/roomy.ts](contract/roomy.ts).
 
-**Two people press vote in the same second.** Both change the same number, so one of them fails. Now there are 16 boxes and you land in a random one. If you still clash, the page tries again and you never notice.
+**My fix for that was broken too.** Part of the budget is actually a refund. I asked for too much of it and every single call got refused. My test was green the whole time, because it only compared numbers and never asked the real thing.
 
-**A late vote doesn't count, but I still pay for it.** It gets into a block, fails there, and the fee is gone. So "the server took it" doesn't mean it worked. Read the chain.
+**Everyone was waiting for everyone.** My server paid one fee, waited for the block, then did the next one. Person 20 waited 6 minutes. You only need to pick the coins one by one, the payments can go together.
 
-**It got too big to put online.** 12 actions, and the chain said no: a contract has to fit in one transaction. Now it's 10. Check that early, not after you've built all 12 like me.
+**The page lied.** If the server died halfway it said "you said no in your wallet, so nothing happened". Nope, it might have worked. Kill your own server in the middle of a payment and read what your page says. It's painful.
 
-**I locked the rules forever and felt very clever.** Then I read that Midnight still updates its proof system, so a contract nobody can change would just die one day. Now it's two keys out of three.
+**One voter, one very secret result.** My first version would count a vote with one person in it. Yes 1, no 0. Great secret. Now it needs at least 3.
 
-**The quick simulator says yes too easily.** It runs your contract as normal JavaScript, and that's looser than the real circuit. So my tests ask the compiled circuit as well.
+**Same stamp in two groups.** Checking in leaves a stamp nobody can link to you. But I forgot to put the group in it, so the same secret in two groups gave the same stamp, and anyone could see it's one person. Put the contract's own address in the hash.
 
-## What it still can't hide
+**Two people vote in the same second.** Both change the same number, so one fails. Now there are 16 boxes and you land in a random one. If you still bump into someone the page tries again.
 
-Some of this I can make better. Some of it is just how it is.
+**Failed votes still cost money.** A late vote gets into a block, fails in there, and the fee is gone. "The server took it" doesn't mean it worked. Go and read the chain.
 
-| Hole | Can it be fixed? |
-|---|---|
-| In a tiny group people can guess it was you | Only by having more people. The page warns you |
-| If 3 people vote and 2 of them compare notes, they know the third | Same. 3 is the minimum, not a good number |
-| Two organisers working together can open a single vote. They see an answer and no name, but if they know when you voted, they know it's yours | It's a trade. Ask for all three and it's safer, until one loses their laptop and the vote is dead |
-| If everybody says yes, everybody knows what you said | No, that's what a total is |
-| You can prove to somebody how you voted, so it won't stop people buying votes | Not here. It's a hard problem and I haven't solved it |
-| Two organisers can kick out or replace whoever they want | It shows on the chain. Pick organisers who don't always agree with each other |
-| Two key holders can change the rules | Same, it shows, and I'd rather have that than a dead group |
-| The server that pays your fee sees your internet address | Run it yourself, or use a VPN. It saves nothing, but you're taking my word for that |
-| Nobody outside has checked any of this | Yes. That's where you come in |
+**It got too big to put online.** I had 12 actions and the chain said no, a contract has to fit in one transaction. Now it's 10. Check that early, don't build all 12 first like me.
 
-Every attack I could think of, and what stops it, is in [SPEC.md](SPEC.md).
+**I locked the rules forever and felt very clever.** Midnight still changes its proof system, so a contract nobody can update just dies one day. Now two of three people can change it.
+
+**The quick simulator says yes too easily.** It runs your contract as normal JavaScript, the real circuit is stricter. Ask both.
+
+**The thing that checks my tests was lying as well.** It breaks a rule and waits for a test to fail. On a busy computer some slow tests just ran out of time, and it went "yep, a test noticed". Running out of time isn't noticing. Now it has to be a real fail, and an untouched copy has to pass first.
+
+**A box nobody could read.** In Safari's engine it was white with nearly white text. Every test passed. Look at your own screenshots.
+
+## Break it
+
+Easy way in: open `contract/member-pass.compact`, delete one of the `assert` rules, then `npm run compile:fast && npm run test:sim`. Something should scream. If nothing does, you found a hole, tell me.
+
+Or let it do that by itself:
+
+```bash
+npm run break-rules
+```
+
+It breaks my safety rules one at a time, over a hundred ways, and checks that a test notices. Takes ages, go make a coffee.
+
+What I've thrown at it so far:
+
+- a member who cheats: takes all the checks out of the app and makes a proof anyway
+- a finished call with every value changed, one at a time, 1,375 times
+- 20 people doing the same thing at the same second
+- pulling the plug: indexer gone, node gone, server killed in the middle of a payment
+- a stolen organiser link
+- Chrome, Firefox and the engine Safari uses, with real proofs on a local chain
+- the whole thing on Midnight's public Preprod test network, with wallets run by a script
+
+What I haven't done: voting with a real Lace wallet, real people, and anyone smarter than me attacking it. All the attacks and what stops them are in [SPEC.md](SPEC.md).
+
+## What it can't hide
+
+- Tiny group? People can guess it was you. The page warns you.
+- 3 people vote and 2 of them talk, so they know the third one.
+- Everyone says yes, so everyone knows what you said. That's just maths.
+- Two organisers together can open one vote. They get an answer and no name, but if they know when you voted they know it's yours.
+- You can prove to somebody how you voted, so it won't stop people buying votes.
+- The server that pays your fee sees your internet address. It doesn't save it, but you only have my word for that. Run your own.
 
 ## Run it
 
-You need Linux (or Ubuntu on Windows), Node 22 and Midnight's [Compact tools](https://docs.midnight.network).
+Linux, or Ubuntu on Windows. You need Node 22 and Midnight's [Compact tools](https://docs.midnight.network).
 
 ```bash
 compact update 0.37.0
@@ -72,43 +100,28 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-Those are the quick tests, no blockchain needed. GitHub runs the same ones on every push.
+No blockchain needed for that, it's the quick tests: 195 on the contract and server, 62 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
-To put it on a test network there's [docs/test-network.md](docs/test-network.md).
-
-## How I try to break it
-
-- 179 quick tests on the contract and the server, 56 on the website. Most of them are me trying to cheat.
-- One test takes a finished call of every kind and changes every value in it, one at a time. That's 1,375 changes. Three get through, and those are three numbers the contract doesn't use.
-- Another one is a proper cheater: it takes every check out of the app, makes a proof anyway, and sees if the real rules catch it.
-- `npm run break-rules` breaks my own safety rules, one at a time, 122 ways. If no test complains, my tests are rubbish. It takes a while, go make a coffee.
-- The whole thing on a real local chain with a real browser: join, check in, three people voting at once, count, kick someone out, replace an organiser, replace a key.
-
-I've also used Member Pass, the smaller app this grew out of, with my own Lace wallet on the Preprod test network. It worked. The wallet took hours to sync, so start that first and then go and live your life. I haven't done the voting with Lace yet.
-
-## Where things are
+## Where to look
 
 | | |
 |---|---|
-| `contract/member-pass.compact` | the rules everyone has to follow, start here |
-| `contract/count.ts` | how the total is found without opening a vote |
-| `src/change-keys.ts` | the two out of three who can change the rules |
-| `src/server/rules.ts` | what the server agrees to pay for |
-| `ui/src/` | the website |
-| `src/test/` | `*.sim.test.ts` are the quick ones, the other two need a chain |
+| `contract/member-pass.compact` | the rules, start here |
+| `contract/count.ts` | counts votes without opening them |
+| `contract/roomy.ts` | the spare budget, so a crowd fits |
+| `src/server/payer.ts` | pays the fee, so members don't need money |
+| `src/change-keys.ts` | two of three people can change the rules |
+| `src/test/cheat.sim.test.ts` | the cheater |
+| `src/test/tampered.sim.test.ts` | the 1,375 changes |
 
-It started as a smaller app called Member Pass, so you'll see that name in the code.
+It used to be called Member Pass, so you'll see that name in the code.
 
-## Next
+## It's free
 
-1. Try the voting with Lace on a public test network.
-2. A shared pot of test money that only moves if a vote passes.
-3. Somebody who isn't me trying to break it.
+Take it, change it, sell it, put it in your own thing, you don't have to ask. It's Apache 2.0, so keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files if you share it.
 
-Found a hole? Tell me first please, then post it and take the credit, you've earned it.
+If you learned something from it, just mention me somewhere. I can't force you, but I'd love to see what you made.
 
-## Who made this
+Found a hole or have a better way? Tell me or send a pull request, and bring a test that fails without your fix. If it lets someone cheat, message me first and then post it. You found it, so you get to brag about it.
 
-MANIFESTA. If you use it, learn something from it or break it, tag me, I want to see it: [@MAN1FE5TA on X](https://x.com/MAN1FE5TA), [@a1vara5 on Telegram](https://t.me/a1vara5), or `aivara5` on Discord. My other stuff is on [manifesta.sh](https://www.manifesta.sh/).
-
-Apache 2.0, so use it for whatever you like and keep the licence. The skeleton comes from Midnight's own starter kit, mnkit, same licence. Not made or approved by Midnight.
+MANIFESTA: [@MAN1FE5TA on X](https://x.com/MAN1FE5TA), [@sh1nz0u on Telegram](https://t.me/sh1nz0u), `aivara5` on Discord.

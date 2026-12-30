@@ -9,7 +9,7 @@ import { deployContract, type DeployedContract, type Ledger9ContractProviders } 
 import { MidnightWalletProvider, startWallet, syncWallet } from '@midnightntwrk/mnkit-wallet';
 import { DAppConnectorWalletAdapter, type EnvironmentConfiguration } from '@midnightntwrk/testkit-js';
 import pino from 'pino';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { CompiledMemberPassContract, pureCircuits, zkConfigPath, type Contract } from '../../contract/index.js';
@@ -36,6 +36,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
   let payer: MidnightWalletProvider, browser: Browser, server: Server, url: string;
   const wallets: MidnightWalletProvider[] = [];
   const complaints: string[] = [];
+  let picture = false; // in WebKit the test tool puts its own style in the page for a picture, and our security policy blocks it
   const pages: Page[] = [];
   const organiserSecret = randomSecret(), secondSecret = randomSecret(), thirdSecret = randomSecret();
 
@@ -58,7 +59,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
       } };
     }, config.networkId);
     const page = await context.newPage();
-    page.on('console', (m) => { if (m.type() === 'error') complaints.push(m.text()); });
+    page.on('console', (m) => { if (m.type() === 'error' && !(picture && m.text().startsWith('Refused to apply a stylesheet'))) complaints.push(m.text()); });
     page.on('pageerror', (e) => complaints.push(String(e)));
     page.setDefaultTimeout(60_000);
     pages.push(page);
@@ -76,7 +77,10 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     for (const [width, height] of [[390, 844], [1440, 900], [2560, 1440]] as const) {
       await page.setViewportSize({ width, height });
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${name} at ${width} scrolls sideways`).toBeLessThanOrEqual(0);
+      picture = true;
       await page.screenshot({ path: `${SHOTS}/${name}-${width}.png`, fullPage: true });
+      await page.waitForTimeout(300);
+      picture = false;
     }
     await page.setViewportSize({ width: 1440, height: 900 });
   }
@@ -96,7 +100,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    browser = await chromium.launch();
+    browser = await { chromium, firefox, webkit }[process.env['SITE_BROWSER'] ?? 'chromium']!.launch();
   }, 600_000);
 
   afterAll(async () => {
@@ -122,6 +126,8 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await organiser.getByRole('button', { name: 'Make an invite' }).click();
     const link = await organiser.getByLabel('Send this to one person').inputValue();
     await shots(organiser, '2-organiser');
+    // Safari's engine drew this box white, with pale text nobody could read. No test noticed, only a look at the picture.
+    expect(await organiser.getByLabel('Replace an organiser').evaluate((box) => getComputedStyle(box).appearance)).toBe('none');
 
     await enter(member, new URL(link).hash);
     await member.getByRole('button', { name: 'Join' }).click();

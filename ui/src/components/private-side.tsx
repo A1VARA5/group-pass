@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 import { useWallet } from "@/hooks/use-wallet";
-import { checkedIn, eventId, events, inviteFrom, inviteLink, iVoted, keyFrom, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
+import { checkedIn, eventId, events, inviteFrom, inviteLink, iVoted, keyFrom, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
 import { pureCircuits, type Ledger } from "@/midnight/contract";
 import { openPass, type Pass } from "@/midnight/member-pass-api";
 import { useMidnightProviders } from "@/providers/midnight-providers";
@@ -132,7 +132,10 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
     const code = crypto.getRandomValues(new Uint8Array(32));
     setInvite(null);
     setCopied(false);
-    if (await run("invite", () => pass.invite(code), "The invite is ready. It works once.")) setInvite(inviteLink(window.location.origin, code));
+    const link = inviteLink(window.location.origin, code);
+    // If nobody knows whether it landed, show the link anyway. An invite that works and that nobody can see is worse.
+    const make = () => pass.invite(code).catch((e: unknown) => { if (plainReason(e) === LOST) setInvite(link); throw e; });
+    if (await run("invite", make, "The invite is ready. It works once.")) setInvite(link);
   }
   async function openEvent(e: FormEvent) {
     e.preventDefault();

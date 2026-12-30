@@ -39,11 +39,12 @@ const host = process.env['HOST'] ?? '127.0.0.1';
 const server = createApp({
   logger, siteDir,
   pay: createPayer(wallet, contractAddress, MAX_FEE),
-  limits: new Limits(number('PER_VISITOR_PER_HOUR', 20), number('PER_DAY', 500)),
+  // Everybody on the same Wi-Fi counts as one visitor, and an event is a room full of people on the same Wi-Fi.
+  limits: new Limits(number('PER_VISITOR_PER_HOUR', 100), number('PER_DAY', 500)),
   behindProxy: process.env['BEHIND_PROXY'] === 'true',
   settings: { networkId: config.networkId, contractAddress },
   indexer: { http: config.indexer, ws: config.indexerWS },
-  reads: new Limits(number('READS_PER_VISITOR_PER_HOUR', 3000), number('READS_PER_DAY', 40_000)),
+  reads: new Limits(number('READS_PER_VISITOR_PER_HOUR', 15_000), number('READS_PER_DAY', 40_000)),
   connect: ['http://127.0.0.1:6300'],
 }).listen(port, host, () => logger.info(`Member pass is on http://${host}:${port}`));
 

@@ -1,4 +1,5 @@
 // Small rules the page needs. No network and no wallet in here.
+import { everything, LOST, PROOFS_FULL } from "./again";
 import { activeOrganiserSecret, FEWEST, pureCircuits, secretBehind, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
 
 export type Settings = { networkId: string; contractAddress: string };
@@ -106,8 +107,11 @@ export type EventRow = { id: Uint8Array; key: string; name: string; count: bigin
 export const events = (l: Ledger): EventRow[] =>
   [...l.events].map((id) => ({ id, key: hex(id), name: eventName(id), count: l.checkIns.lookup(id).read(), open: l.stamps.member(id) })).sort((a, b) => a.name.localeCompare(b.name));
 
+export { LOST };
+
 // Only sentences written for people reach the page. Everything else becomes one plain line.
 const KNOWN = [
+  LOST,
   "Only an organiser can do this", "You already asked. Another organiser has to agree", "That is not an organiser", "They are already an organiser", "Paste the whole organiser code they sent you", "This invite already exists", "This event already exists",
   "This invite is not valid or was already used", "There is no such event", "You are not a member",
   "You already checked in to this event", "This vote already exists", "There is no such vote", "Voting is over", "Voting is still open", "This vote is already counted", "You already helped. Another organiser has to do it too",
@@ -118,22 +122,14 @@ const KNOWN = [
 ];
 
 export function plainReason(error: unknown, network?: string): string {
-  const all: string[] = [];
-  const look = (e: unknown, deep: number): void => {
-    if (!e || deep > 8) return;
-    if (typeof e === "string") return void all.push(e);
-    // Wallets put the real reason in "failure" or "defect", everything else in "cause".
-    const { message, reason, cause, failure, defect } = e as Record<string, unknown>;
-    for (const words of [message, reason]) if (typeof words === "string") all.push(words);
-    for (const inner of [cause, failure, defect]) look(inner, deep + 1);
-  };
-  look(error, 0);
-  const text = all.join("\n");
+  const all = everything(error), words = (from: typeof all) => from.flatMap((e) => [e["message"], e["reason"]]).filter((w) => typeof w === "string").join("\n");
+  const text = words(all);
   const known = KNOWN.find((k) => text.includes(k));
   if (known) return known;
   if (/network id/i.test(text)) return `Your wallet is on another network. Switch it to ${network ?? "the one this group uses"}, then try again.`;
-  if (/reject|denied|declin|cancel|not approve/i.test(text)) return "You said no in your wallet, so nothing happened.";
-  if (/queue full/i.test(text)) return "Too many proofs at once. Wait a few seconds, then try again.";
+  // Midnight.js says "rejected" about every call that failed. Only a wallet can say that a person did it.
+  if (/reject|denied|declin|cancel|not approve/i.test(words(all.filter((e) => !String(e["code"]).startsWith("MIDNIGHT_JS"))))) return "You said no in your wallet, so nothing happened.";
+  if (PROOFS_FULL.test(text)) return "Too many proofs at once. Wait a few seconds, then try again.";
   if (/6300|proof server|\bprov(e|ing|er)\b/i.test(text)) return "The proof could not be made. Check the setting under Where proofs are made.";
   return "That did not work. Check your connection and try again.";
 }

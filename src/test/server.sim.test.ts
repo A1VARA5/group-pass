@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pino from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createPayer } from '../server/payer.js';
+import { LOST } from '../../ui/src/lib/again.js';
+import { createPayer, MayHaveLanded } from '../server/payer.js';
 import { createApp, type AppOptions } from '../server/app.js';
 import { Limits, LONGEST_MS, mustBeOurs, Refused, Seen, visitor } from '../server/rules.js';
 
@@ -71,6 +72,14 @@ describe('limits', () => {
     expect(() => l.take('a')).toThrow('for today');
     time += 24 * 3_600_000;
     l.take('a');
+  });
+
+  it('a try that was our own fault is given back, and never more than that', () => {
+    const l = new Limits(1, 1);
+    l.take('a'); l.giveBack('a'); l.take('a');
+    expect(() => l.take('a')).toThrow('wait an hour');
+    l.giveBack('a'); l.giveBack('a'); l.giveBack('b'); l.take('a');
+    expect(() => l.take('b')).toThrow('for today');
   });
 
   it('one home is one visitor', () => {
@@ -161,21 +170,34 @@ describe('the web server', () => {
     }
   });
 
-  it('pays one at a time', async () => {
-    let busy = 0, most = 0;
-    const { pay } = await start({ pay: async () => { most = Math.max(most, ++busy); await new Promise((r) => setTimeout(r, 20)); busy--; return 'x'; } });
-    await Promise.all([1, 2, 3, 4].map(() => pay('{"tx":"ab"}')));
-    expect(most).toBe(1);
+  it('never sends a call twice after any other failure, because the first one may have landed', async () => {
+    let tries = 0;
+    const { pay } = await start({ pay: async () => { tries++; throw new Error('connection lost'); } });
+    expect([(await pay('{"tx":"ab"}')).status, tries]).toEqual([502, 1]);
+  });
+
+  it('does not use up your tries while it is busy', async () => {
+    let free = false;
+    const { pay } = await start({ limits: new Limits(1, 1), pay: async () => { if (!free) throw new Error('Insufficient Funds: could not balance dust'); return 'in'; } });
+    for (let i = 0; i < 3; i++) expect((await pay('{"tx":"ab"}')).status).toBe(503);
+    free = true;
+    expect([(await pay('{"tx":"ab"}')).status, (await pay('{"tx":"ab"}')).status]).toEqual([200, 429]);
+  });
+
+  it('says that a call may still have worked, in words the page knows and never tries again', async () => {
+    const { pay } = await start({ pay: async () => { throw new MayHaveLanded('no answer'); } });
+    const r = await pay('{"tx":"ab"}');
+    expect([r.status, await r.json()]).toEqual([502, { error: LOST }]);
   });
 
   it('turns people away when the queue is full', async () => {
     let open = () => {};
     const gate = new Promise<void>((r) => { open = r; });
     const { pay } = await start({ limits: new Limits(99, 99), pay: async () => { await gate; return 'x'; } });
-    const all = Array.from({ length: 21 }, () => pay('{"tx":"ab"}').then((r) => r.status));
+    const all = Array.from({ length: 51 }, () => pay('{"tx":"ab"}').then((r) => r.status));
     expect(await Promise.race(all)).toBe(503); // only a refusal can answer while the queue stands still
     open();
-    expect((await Promise.all(all)).filter((s) => s === 200)).toHaveLength(20);
+    expect((await Promise.all(all)).filter((s) => s === 200)).toHaveLength(50);
   });
 
   it('the site can only be read', async () => {

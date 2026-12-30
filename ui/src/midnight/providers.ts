@@ -42,6 +42,7 @@ import {
   type MemberPassCircuits,
   type MemberPassPrivateState,
 } from "./contract";
+import { LOST } from "@/lib/pass";
 import { inMemoryPrivateStateProvider, persistentPrivateStateProvider } from "./private-state";
 
 export type MemberPassProviders = ContractProviders<MemberPassCircuits>;
@@ -95,10 +96,11 @@ export async function askToPay(tx: Uint8Array): Promise<void> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ tx: toHex(tx) }),
-  });
+  }).catch((cause: unknown) => { throw new Error(LOST, { cause }); });
   if (r.ok) return;
   const { error } = (await r.json().catch(() => ({}))) as { error?: string };
-  throw new Error(error ?? `The server said ${r.status}`);
+  // Our server always gives a reason. Without one it died, or something in front of it gave up waiting.
+  throw new Error(error ?? (r.status >= 500 ? LOST : `The server said ${r.status}`));
 }
 
 /**

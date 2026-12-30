@@ -44,29 +44,34 @@ function changes(file) {
   return out.sort((a, b) => a.line - b.line);
 }
 
-const run = (cwd, script, ms) => new Promise((done) => {
-  const p = spawn('npm', ['run', '-s', ...script], { cwd, detached: true });
+const run = (cwd, command, args, ms) => new Promise((done) => {
+  const p = spawn(command, args, { cwd, detached: true });
   let said = '', late = false;
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { said += d; });
   const timer = setTimeout(() => { late = true; process.kill(-p.pid, 'SIGKILL'); }, ms);
   p.on('close', (code) => { clearTimeout(timer); done({ ok: code === 0, late, said: said.replace(/\x1b\[[0-9;]*m/g, '') }); });
 });
 
-/** 'passed', 'noticed', or what went wrong. */
+// Only tests that load the server can notice a server rule. The rest are slow and can only get in the way.
+const TESTS = join(HOME, 'src/test'), serverTests = readdirSync(TESTS).filter((f) => f.endsWith('.sim.test.ts') && readFileSync(join(TESTS, f), 'utf8').includes('server/'));
+
+/** 'passed', 'noticed', 'out of time', or what went wrong. */
 async function tryOut(change) {
   const copy = mkdtempSync(join(tmpdir(), 'break-rules-'));
   try {
-    const skip = new Set(['node_modules', '.git', 'ui', '.secrets', '.mnkit', '.wallet-state', 'keys', 'test-output', 'midnight-level-db']);
+    const skip = new Set(['node_modules', '.git', 'dist', '.secrets', '.mnkit', '.wallet-state', 'keys', 'test-output', 'midnight-level-db']);
     cpSync(HOME, copy, { recursive: true, filter: (from) => { const name = relative(HOME, from).split('/').at(-1); return !skip.has(name) && !name.startsWith('.env'); } });
     symlinkSync(join(HOME, 'node_modules'), join(copy, 'node_modules'));
     if (change) writeFileSync(join(copy, change.file), change.text);
     if (!change || change.file.endsWith('.compact')) {
-      const built = await run(copy, ['compile:fast'], 60_000);
+      const built = await run(copy, 'npm', ['run', '-s', 'compile:fast'], 60_000);
       if (!built.ok) return `it does not compile\n${built.said.slice(-600)}`;
     }
-    const tested = await run(copy, ['test:sim', '--', '--testTimeout=10000', '--bail=1'], 90_000);
+    const tested = await run(copy, 'npx', ['vitest', 'run', ...(change?.file.endsWith('.ts') ? serverTests : ['.sim.test.ts']), '--testTimeout=60000', '--bail=1'], 240_000);
     if (tested.ok) return 'passed';
-    return /Tests .*\d+ failed/.test(tested.said) ? 'noticed' : `the tests could not run${tested.late ? ' in time' : ''}\n${tested.said.slice(-600)}`;
+    if (!/Tests .*\d+ failed/.test(tested.said)) return `the tests could not run${tested.late ? ' in time' : ''}\n${tested.said.slice(-600)}`;
+    // A test that ran out of time proves nothing by itself, your computer may just be busy.
+    return tested.said.includes('timed out in') && !/^\s*\w*Error: (?!Test timed out)/m.test(tested.said) ? 'out of time' : 'noticed';
   } finally { rmSync(copy, { recursive: true, force: true }); }
 }
 
@@ -77,12 +82,19 @@ if (all.length === 0) { console.error('No rules found to break'); process.exit(1
 const untouched = await tryOut();
 if (untouched !== 'passed') { console.error(`The tests have to pass before anything is changed: ${untouched}`); process.exit(1); }
 console.log(`${all.length} ways to break the rules`);
-const todo = [...all], missed = [];
+const todo = [...all], late = [], missed = [];
+const report = (c, said) => { missed.push(c); console.log(`${c.file}:${c.line} ${c.why}\n    ${said === 'passed' ? 'NO TEST NOTICED' : said}`); };
 await Promise.all(Array.from({ length: Math.min(4, Math.max(1, availableParallelism() >> 2)) }, async () => {
   for (let c = todo.shift(); c; c = todo.shift()) {
     const said = await tryOut(c);
-    if (said !== 'noticed') { missed.push(c); console.log(`${c.file}:${c.line} ${c.why}\n    ${said === 'passed' ? 'NO TEST NOTICED' : said}`); }
+    if (said === 'out of time') late.push(c);
+    else if (said !== 'noticed') report(c, said);
   }
 }));
+// Once more, alone. A rule that is gone can make a test wait forever, then it is late again and that counts.
+for (const c of late) {
+  const said = await tryOut(c);
+  if (said !== 'noticed' && said !== 'out of time') report(c, said);
+}
 console.log(missed.length ? `${missed.length} of ${all.length} got through` : `A test noticed every one of the ${all.length}`);
 process.exitCode = missed.length ? 1 : 0;

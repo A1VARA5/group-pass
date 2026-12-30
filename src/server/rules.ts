@@ -76,4 +76,12 @@ export class Limits {
     this.people.set(who, used + 1);
     this.total++;
   }
+
+  /** For a try that failed because we were busy. */
+  giveBack(who: string): void {
+    const used = this.people.get(who) ?? 0;
+    if (used < 1) return;
+    this.people.set(who, used - 1);
+    this.total = Math.max(0, this.total - 1);
+  }
 }

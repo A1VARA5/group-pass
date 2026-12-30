@@ -14,12 +14,13 @@ midnight-level-db/
 .wallet-state/
 # Deploy state: the private state and signing keys `mnkit deploy` keeps (back
 # it up for a real network), and the local devnet's records, which a restart
-# empties. deployments/preview.json and preprod.json are committed.
+# empties. Where our own copy is online stays out too: your group is another one.
 .mnkit/
-deployments/local.json
+deployments/
 # Gate stamps and reports
 .gates/
 .secrets/
 test-output/
 swap-key-*.json
+repair-*.json
 .vitest/
