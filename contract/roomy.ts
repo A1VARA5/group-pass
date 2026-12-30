@@ -11,6 +11,9 @@ import { encodeContractKeyLocation, hashVerifierKey, LedgerTransaction, SucceedE
 // Deleted bytes are money back, not a cost. Claim more than the call really frees and the chain refuses it, so this one goes down.
 export const ROOM: RunningCost = { readTime: 600_000_000n, computeTime: 800_000_000n, bytesWritten: 5_000n, bytesDeleted: -3_000n };
 
+// How long a call may wait before it lands. The chain says an hour at most, by its own clock. Half of that leaves room for a phone that runs fast.
+export const TTL_SECONDS = 1800;
+
 const atLeast0 = (n: bigint) => (n < 0n ? 0n : n);
 type Part = { gas: RunningCost };
 export const withRoom = <T extends Part>(part: T, room: RunningCost = ROOM): T => ({
@@ -33,7 +36,7 @@ export async function roomyTx(providers: any, options: RoomyOptions) {
   const op = found?.contractState.deserialize({ v9: ContractState }).operation(circuitId);
   if (!op) throw new Error(`Operation '${circuitId}' is undefined for contract '${contractAddress}'`);
   const [first, second] = call.public.partitionedTranscript as [Transcript<any> | undefined, Transcript<any> | undefined];
-  const intent = Intent.new(new Date(Date.now() + (ttlSeconds ?? 3600) * 1000)).addCall(new ContractCallPrototype(
+  const intent = Intent.new(new Date(Date.now() + (ttlSeconds ?? TTL_SECONDS) * 1000)).addCall(new ContractCallPrototype(
     contractAddress, circuitId, op, first && withRoom(first), second && withRoom(second),
     call.private.privateTranscriptOutputs, call.private.input, call.private.output, communicationCommitmentRandomness(),
     encodeContractKeyLocation({ contractAddress, circuitId, verifierKeyHash: hashVerifierKey(op.verifierKey) }),

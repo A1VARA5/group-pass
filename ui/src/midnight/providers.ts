@@ -42,6 +42,7 @@ import {
   type MemberPassCircuits,
   type MemberPassPrivateState,
 } from "./contract";
+import { TTL_SECONDS } from "../../../contract/roomy.js";
 import { LOST } from "@/lib/pass";
 import { inMemoryPrivateStateProvider, persistentPrivateStateProvider } from "./private-state";
 
@@ -102,13 +103,6 @@ export async function askToPay(tx: Uint8Array): Promise<void> {
   // Our server always gives a reason. Without one it died, or something in front of it gave up waiting.
   throw new Error(error ?? (r.status >= 500 ? LOST : `The server said ${r.status}`));
 }
-
-/**
- * How long a built transaction stays valid (MidnightConfig.ttlSeconds). The
- * wallet behind the DApp Connector picks its own TTL for what it adds; this
- * one covers the contract call midnight-js builds.
- */
-const TX_TTL_SECONDS = 3600;
 
 /**
  * Build the providers for one wallet connection.
@@ -225,7 +219,8 @@ export async function createContractProviders<C extends string>(
     proofProvider,
     walletProvider,
     midnightProvider,
-    config: { networkId: config.networkId, ttlSeconds: TX_TTL_SECONDS },
+    // Only for the call we build. A wallet picks its own time for what it adds.
+    config: { networkId: config.networkId, ttlSeconds: TTL_SECONDS },
   };
 }
 

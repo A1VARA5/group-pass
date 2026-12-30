@@ -13,6 +13,7 @@ import { levelPrivateStateProvider } from '@midnightntwrk/midnight-js-level-priv
 import { type MidnightWalletProvider } from '@midnightntwrk/mnkit-wallet';
 import { type NetworkConfig } from './config.js';
 import { type ImpureCircuits } from '../contract/index.js';
+import { TTL_SECONDS } from '../contract/roomy.js';
 
 // The set of callable circuit ids, derived from the compiled contract's
 // generated types. This tracks whatever circuits your .compact exports, so you
@@ -23,7 +24,7 @@ export type MemberPassProviders = MidnightProviders<any>;
 
 // How long a built transaction stays valid, in seconds (Midnight.js 5's
 // `config.ttlSeconds`).
-const TX_TTL_SECONDS = Number(process.env['MIDNIGHT_TX_TTL_SECONDS'] ?? 3600);
+const TX_TTL_SECONDS = Number(process.env['MIDNIGHT_TX_TTL_SECONDS'] ?? TTL_SECONDS);
 
 /**
  * Where a provider set keeps private state and the contracts' signing keys.

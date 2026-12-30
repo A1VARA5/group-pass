@@ -99,6 +99,10 @@ Now every pair has its own random number and its own lock. If you do any crypto 
 
 **2 minutes to vote wasn't 2 minutes.** I tried it with my own wallet and missed my own vote. The clock started when I pressed the button, then signing and waiting for the block ate half of it. The robots were quick enough, so no test ever said a word. Now there's a spare minute, and the shortest one on the page is 5.
 
+**A phone with a fast clock could never vote.** The chain takes a call that ends within an hour, but it counts from its own clock. I used the full hour, so a phone running a few minutes fast could be refused every single time. Now it's half an hour, so there's room for a wrong clock.
+
+**A space got past my server.** The page reads the chain through my server, and it should only read our own contract. My check looked for `$address`. Write `$ address` and it means the same thing, but the check didn't see it. So anyone could use up my key for their own app. Check the same text you read.
+
 **A box nobody could read.** In Safari's engine it was white with nearly white text. Every test passed. Look at your own screenshots.
 
 ![A dropdown in Safari's engine: a white box with nearly white text in it](docs/fail-white-box.png)
@@ -155,7 +159,7 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 210 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 215 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
 `npm audit` will complain about 23 things, none of them high. Most come in with Midnight's own wallet packages. Don't run `npm audit fix --force`, it throws out the Midnight tool this runs on and puts in a really old one.
 
