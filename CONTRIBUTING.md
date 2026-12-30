@@ -10,7 +10,9 @@ Because this happened to me:
 
 ![A dropdown in Safari's engine: a white box with nearly white text in it](docs/fail-white-box.png)
 
-That's a dropdown. It says "Who leaves". Every test was green.
+That's a dropdown. It says "Who leaves". Every test was green. I shipped that shit and felt great about it.
+
+So "works on my machine" gets closed. Show me.
 
 ## Before you send it
 
@@ -27,7 +29,7 @@ New rule in the contract? Then I want to see someone trying to break it in the t
 
 ## AI is fine
 
-Use whatever you want. But read what it gave you and run it. If I ask why a line is there, "the AI put it there" isn't an answer.
+Use whatever you want. But read what it gave you and run it. If I ask why a line is there and you say "the AI put it there", I'm closing it. 900 lines you never read is not a contribution, it's homework for me.
 
 ## The boring bit
 

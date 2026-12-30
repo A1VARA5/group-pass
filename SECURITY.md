@@ -10,6 +10,8 @@ Anything else, like a typo or a button that does nothing, just open an issue.
 
 You don't need a fancy report. "I did this, and that happened" is enough. A test that shows it is even better.
 
+What I don't need is 4 pages from a scanner you didn't read, with "CRITICAL" on every line. If you can't show me what breaks, nothing breaks.
+
 I'm one person and there's no money in it, sorry. You get a thank you, and your name next to the hole if you want it there.
 
 ## What I'd love to see
