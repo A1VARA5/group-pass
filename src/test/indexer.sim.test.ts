@@ -112,6 +112,13 @@ it('live updates: only our own page, only so many, only that address', async () 
   s.terminate();
 });
 
+it.each(['$ address', '$\n address', '$,address'])('another contract does not get in by writing %j', async (name) => {
+  const body = { query: query.replaceAll('$address', name), variables: { address: OTHER } };
+  expect((await post(body)).status).toBe(403);
+  expect(seen).toHaveLength(0);
+  expect(() => clean(JSON.stringify({ id: '1', type: 'subscribe', payload: body }), OURS, SUB)).toThrow('Only our own contract');
+});
+
 it('the rules themselves', () => {
   expect(SUB.size).toBeGreaterThan(8);
   expect(() => allowed({ query: 'x' }, OURS, SUB)).toThrow('Not a question');

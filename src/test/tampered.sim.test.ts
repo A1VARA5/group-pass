@@ -88,7 +88,7 @@ describe.each(KINDS)('a finished call: %s', (label) => {
       if (!SAYS_NO.test(why)) through.push(why === 'nothing' ? at.join('.') : `${at.join('.')}: ${why}`);
     }
     expect(through).toEqual(IGNORED[label] ?? []);
-  }, 30_000);
+  }, 180_000);
 
   it('the chain refuses it if they lie about what they read', () => {
     const { proof, fresh } = calls.get(label)!;

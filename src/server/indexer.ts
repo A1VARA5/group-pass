@@ -30,7 +30,8 @@ export function allowed(asked: unknown, contractAddress: string, questions: Set<
   const { operationName, query, variables } = (asked ?? {}) as Record<string, unknown>;
   if (typeof query !== 'string' || !questions.has(shape(query))) throw new Refused('Not a question this page asks', 403);
   const { address, offset } = (variables ?? {}) as Record<string, unknown>;
-  if (query.includes('$address') && address !== contractAddress) throw new Refused('Only our own contract can be read here', 403);
+  // Asked of the squeezed text, because `$ address` means the same to the indexer as `$address`.
+  if ((address !== undefined || shape(query).includes('$address')) && address !== contractAddress) throw new Refused('Only our own contract can be read here', 403);
   return { operationName: String(operationName), query, variables: { ...(address === undefined ? {} : { address }), ...(offset === undefined ? {} : { offset }) } };
 }
 
