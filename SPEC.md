@@ -1,6 +1,6 @@
 # Group Pass
 
-Member Pass with secret votes. The contract and the code still use the old name.
+Check in and vote without saying who you are. The contract is called `member-pass`.
 
 People prove they belong to a group and check in to its events, without saying who they are.
 

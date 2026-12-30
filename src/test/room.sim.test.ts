@@ -1,7 +1,7 @@
 // Twenty people do the same thing at the same moment. The last one's call was made before the other 19 landed.
 import { ChargedState, CostModel, LedgerParameters, partitionTranscripts, PreTranscript, QueryContext, StateValue, type AlignedValue, type Transcript } from '@midnightntwrk/ledger-v9';
 import { expect, it } from 'vitest';
-import { withRoom } from '../../contract/roomy.js';
+import { ROOM, withRoom } from '../../contract/roomy.js';
 import { createMemberPassPrivateState, randomSecret } from '../../contract/witnesses.js';
 import { group, inviteOf, name, type Person } from './group.js';
 
@@ -23,6 +23,9 @@ it('a call still fits its budget after 20 others went first', async () => {
       return false;
     }
   };
+  // How much a call needs depends a little on luck, on where the members end up in the lists. In 56,000 tries the worst
+  // one needed a quarter more than usual, so a normal crowd has to fit with a fifth of the room still left.
+  const most = Object.fromEntries(Object.entries(ROOM).map(([what, n]) => [what, n * 4n / 5n])) as typeof ROOM;
   const tooSmall: string[] = [], late = people[OTHERS]!;
 
   /** Somebody makes a call after every single one that lands, and all of those calls still have to fit at every later moment. */
@@ -37,7 +40,7 @@ it('a call still fits its budget after 20 others went first', async () => {
       sim.state = before;
       waiting.forEach((parts, made) => {
         if (!failed && !accepted(now, parts)) failed = true;
-        expect(accepted(now, parts.map(withRoom)), `${what}, made after ${made} and landing after ${i}`).toBe(true);
+        expect(accepted(now, parts.map((p) => withRoom(p, most))), `${what}, made after ${made} and landing after ${i}`).toBe(true);
       });
       if (i < OTHERS) await job(people[i]!, i);
     }

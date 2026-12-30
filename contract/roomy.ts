@@ -9,15 +9,15 @@ import { communicationCommitmentRandomness, ContractCallPrototype, ContractState
 import { encodeContractKeyLocation, hashVerifierKey, LedgerTransaction, SucceedEntirely } from '@midnightntwrk/midnight-js-types';
 
 // Deleted bytes are money back, not a cost. Claim more than the call really frees and the chain refuses it, so this one goes down.
-export const ROOM: RunningCost = { readTime: 600_000_000n, computeTime: 800_000_000n, bytesWritten: 3_000n, bytesDeleted: -2_000n };
+export const ROOM: RunningCost = { readTime: 600_000_000n, computeTime: 800_000_000n, bytesWritten: 5_000n, bytesDeleted: -3_000n };
 
 const atLeast0 = (n: bigint) => (n < 0n ? 0n : n);
 type Part = { gas: RunningCost };
-export const withRoom = <T extends Part>(part: T): T => ({
+export const withRoom = <T extends Part>(part: T, room: RunningCost = ROOM): T => ({
   ...part,
   gas: {
-    readTime: part.gas.readTime + ROOM.readTime, computeTime: part.gas.computeTime + ROOM.computeTime,
-    bytesWritten: part.gas.bytesWritten + ROOM.bytesWritten, bytesDeleted: atLeast0(part.gas.bytesDeleted + ROOM.bytesDeleted),
+    readTime: part.gas.readTime + room.readTime, computeTime: part.gas.computeTime + room.computeTime,
+    bytesWritten: part.gas.bytesWritten + room.bytesWritten, bytesDeleted: atLeast0(part.gas.bytesDeleted + room.bytesDeleted),
   },
 });
 

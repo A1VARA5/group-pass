@@ -114,8 +114,6 @@ No blockchain needed for that, it's the quick tests: 195 on the contract and ser
 | `src/test/cheat.sim.test.ts` | the cheater |
 | `src/test/tampered.sim.test.ts` | the 1,375 changes |
 
-It used to be called Member Pass, so you'll see that name in the code.
-
 ## It's free
 
 Take it, change it, sell it, put it in your own thing, you don't have to ask. It's Apache 2.0, so keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files if you share it.

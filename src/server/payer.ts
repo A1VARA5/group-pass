@@ -1,5 +1,5 @@
 // The wallet that pays the fees. It adds a fee to a finished transaction and can't change anything else in it.
-// Based on the fee sponsorship example in midnightntwrk/midnight-examples (Apache 2.0).
+// Started from an Apache 2.0 example, Copyright (C) Midnight Foundation, and changed a lot.
 import { LedgerParameters, Transaction, type Binding, type FinalizedTransaction, type Proof, type SignatureEnabled } from '@midnightntwrk/midnight-js-protocol/v9';
 import type { MidnightWalletProvider } from '@midnightntwrk/mnkit-wallet';
 import { Capabilities, DefaultForkSchedule, ProtocolVersion, WalletTransaction, type WalletFacade } from '@midnightntwrk/wallet-sdk';
