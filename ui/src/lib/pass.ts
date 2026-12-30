@@ -1,5 +1,5 @@
 // Small rules the page needs. No network and no wallet in here.
-import { activeOrganiserSecret, pureCircuits, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
+import { activeOrganiserSecret, FEWEST, pureCircuits, secretBehind, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
 
 export type Settings = { networkId: string; contractAddress: string };
 
@@ -57,9 +57,9 @@ export const sameKey = (a: Uint8Array | undefined, b: Uint8Array) => a !== undef
 
 export type Request = { kind: "remove"; invite: Uint8Array; by: Uint8Array } | { kind: "swap"; leaving: Uint8Array; coming: Uint8Array; by: Uint8Array };
 /** What one organiser asked for and a second one has to agree to. The contract ignores the ones left out here. */
-export const requests = (l: Ledger): Request[] => [
-  ...[...l.removals].filter(([invite, by]) => l.organisers.member(by) && l.seats.member(invite)).map(([invite, by]): Request => ({ kind: "remove", invite, by })),
-  ...[...l.swaps].filter(([s, by]) => l.organisers.member(by) && l.organisers.member(s.leaving) && !l.organisers.member(s.coming)).map(([s, by]): Request => ({ kind: "swap", ...s, by })),
+export const requests = (l: Ledger, now = Date.now()): Request[] => [
+  ...[...l.removals].filter(([invite, { by, until }]) => l.organisers.member(by) && now / 1000 < until && l.seats.member(invite)).map(([invite, { by }]): Request => ({ kind: "remove", invite, by })),
+  ...[...l.swaps].filter(([s, { by, until }]) => l.organisers.member(by) && now / 1000 < until && l.organisers.member(s.leaving) && !l.organisers.member(s.coming)).map(([s, { by }]): Request => ({ kind: "swap", ...s, by })),
 ];
 
 export type Me = { member: boolean; organiser: Uint8Array | undefined; inviteWorks: boolean };
@@ -73,57 +73,67 @@ export function whoAmI(state: MemberPassPrivateState, l: Ledger): Me {
   };
 }
 
-export const checkedIn = (state: MemberPassPrivateState, id: Uint8Array, l: Ledger) =>
-  l.usedPasses.member(pureCircuits.stampFor(state.secret, id));
+export const checkedIn = (state: MemberPassPrivateState, id: Uint8Array, contractAddress: string, l: Ledger) =>
+  l.stamps.member(id) && l.stamps.lookup(id).member(pureCircuits.stampFor(state.secret, id, unhex(contractAddress)));
 
-export const COUNTING_SECONDS = 172_800n; // the contract gives everyone two days
-
-export type VoteRow = { id: Uint8Array; key: string; question: string; ends: bigint; sealed: bigint; yes: bigint; no: bigint; phase: "open" | "counting" | "done" };
+export type VoteRow = { id: Uint8Array; key: string; question: string; ends: bigint; sealed: bigint; yes: bigint | undefined; helped: number | undefined; phase: "open" | "few" | "counting" | "done" };
 export const votes = (l: Ledger, now = Date.now()): VoteRow[] => {
   const t = BigInt(Math.floor(now / 1000));
-  return [...l.votes].map(([id, ends]): VoteRow => ({
-    id, key: hex(id), question: eventName(id), ends,
-    sealed: l.sealedVotes.lookup(id).read(), yes: l.yes.lookup(id).read(), no: l.no.lookup(id).read(),
-    phase: t < ends ? "open" : t < ends + COUNTING_SECONDS ? "counting" : "done",
-  })).sort((a, b) => (a.ends < b.ends ? 1 : a.ends > b.ends ? -1 : a.question.localeCompare(b.question)));
+  return [...l.votes].map(([id, { ends }]): VoteRow => {
+    const yes = l.results.member(id) ? l.results.lookup(id) : undefined;
+    const sealed = l.sealedVotes.lookup(id).read();
+    return {
+      id, key: hex(id), question: eventName(id), ends, yes, sealed,
+      helped: l.parts.member(id) ? Number(l.parts.lookup(id).seat) : undefined,
+      phase: yes !== undefined ? "done" : t < ends ? "open" : sealed < FEWEST ? "few" : "counting",
+    };
+  }).sort((a, b) => (a.ends < b.ends ? 1 : a.ends > b.ends ? -1 : a.question.localeCompare(b.question)));
 };
 
-/** What I voted, if my ballot is still waiting. Only my own secret can open it, so nothing extra is stored. */
-export function myVote(state: MemberPassPrivateState, id: Uint8Array, contractAddress: string, l: Ledger): boolean | undefined {
-  const group = unhex(contractAddress);
-  const mark = pureCircuits.ballotFor(state.secret, id, group);
-  if (!l.ballots.member(mark)) return undefined;
-  const sealed = hex(l.ballots.lookup(mark)), salt = pureCircuits.saltFor(state.secret, id, group);
-  return [true, false].find((answer) => hex(pureCircuits.sealFor(answer, salt)) === sealed);
+/** Did I vote? What I voted is written down nowhere, not even here. */
+export const iVoted = (state: MemberPassPrivateState, id: Uint8Array, contractAddress: string, l: Ledger): boolean =>
+  l.voted.member(id) && l.voted.lookup(id).member(pureCircuits.ballotFor(state.secret, id, unhex(contractAddress)));
+
+/** My place among the three who can count this vote. It stays mine if I am replaced after the vote was opened. */
+export function mySeat(state: MemberPassPrivateState, id: Uint8Array, l: Ledger): number | undefined {
+  const seat = l.votes.lookup(id).keys.findIndex((key) => secretBehind(state, key) !== undefined);
+  return seat < 0 ? undefined : seat;
 }
 
 export const when = (seconds: bigint) => new Date(Number(seconds) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
-export type EventRow = { id: Uint8Array; key: string; name: string; count: bigint };
+export type EventRow = { id: Uint8Array; key: string; name: string; count: bigint; open: boolean };
 export const events = (l: Ledger): EventRow[] =>
-  [...l.events].map((id) => ({ id, key: hex(id), name: eventName(id), count: l.checkIns.lookup(id).read() })).sort((a, b) => a.name.localeCompare(b.name));
+  [...l.events].map((id) => ({ id, key: hex(id), name: eventName(id), count: l.checkIns.lookup(id).read(), open: l.stamps.member(id) })).sort((a, b) => a.name.localeCompare(b.name));
 
 // Only sentences written for people reach the page. Everything else becomes one plain line.
 const KNOWN = [
   "Only an organiser can do this", "You already asked. Another organiser has to agree", "That is not an organiser", "They are already an organiser", "Paste the whole organiser code they sent you", "This invite already exists", "This event already exists",
   "This invite is not valid or was already used", "There is no such event", "You are not a member",
-  "You already checked in to this event", "This vote already exists", "There is no such vote", "Voting is over", "Voting is still open", "Counting is over",
-  "You already voted", "There is no vote of yours to count", "That is not what you voted", "That end is in the past", "That end is too far away", "You need an invite", "Nobody joined with this invite", "Someone already joined with this invite", "Paste the whole invite link you sent them", "You are not an organiser",
+  "You already checked in to this event", "This vote already exists", "There is no such vote", "Voting is over", "Voting is still open", "This vote is already counted", "You already helped. Another organiser has to do it too",
+  "All three organisers have to get ready to count first", "Only an organiser from when this vote was opened can do this", "This event is closed", "Too few people voted, counting would give them away", "This event is not open",
+  "You already voted", "That end is in the past", "That end is too far away", "You need an invite", "Nobody joined with this invite", "Someone already joined with this invite", "Paste the whole invite link you sent them", "You are not an organiser",
   "Too many tries, please wait an hour", "The free limit for today is used up", "Very busy, please try again in a minute",
   "This took too long, please try again", "The network did not accept this. Nothing was charged to you.",
 ];
 
-export function plainReason(error: unknown): string {
+export function plainReason(error: unknown, network?: string): string {
   const all: string[] = [];
-  for (let e: unknown = error, i = 0; e && i < 8; i++) {
-    const { message, reason, cause } = e as { message?: unknown; reason?: unknown; cause?: unknown };
-    all.push(String(message ?? ""), String(reason ?? ""));
-    e = cause;
-  }
+  const look = (e: unknown, deep: number): void => {
+    if (!e || deep > 8) return;
+    if (typeof e === "string") return void all.push(e);
+    // Wallets put the real reason in "failure" or "defect", everything else in "cause".
+    const { message, reason, cause, failure, defect } = e as Record<string, unknown>;
+    for (const words of [message, reason]) if (typeof words === "string") all.push(words);
+    for (const inner of [cause, failure, defect]) look(inner, deep + 1);
+  };
+  look(error, 0);
   const text = all.join("\n");
   const known = KNOWN.find((k) => text.includes(k));
   if (known) return known;
-  if (/reject|denied|declin|cancel/i.test(text)) return "You said no in your wallet, so nothing happened.";
-  if (/6300|proof server|prov(e|ing)/i.test(text)) return "The proof could not be made. Check the setting under Where proofs are made.";
+  if (/network id/i.test(text)) return `Your wallet is on another network. Switch it to ${network ?? "the one this group uses"}, then try again.`;
+  if (/reject|denied|declin|cancel|not approve/i.test(text)) return "You said no in your wallet, so nothing happened.";
+  if (/queue full/i.test(text)) return "Too many proofs at once. Wait a few seconds, then try again.";
+  if (/6300|proof server|\bprov(e|ing|er)\b/i.test(text)) return "The proof could not be made. Check the setting under Where proofs are made.";
   return "That did not work. Check your connection and try again.";
 }

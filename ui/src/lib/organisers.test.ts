@@ -5,9 +5,11 @@ import { createInitialPrivateState, pureCircuits, type Ledger } from "../midnigh
 const b = (n: number) => new Uint8Array(32).fill(n);
 const secrets = [b(1), b(2), b(3)], keys = secrets.map((s) => pureCircuits.organiserKey(s));
 const same = (x: Uint8Array) => (y: Uint8Array) => x.join() === y.join();
-const record = (removals: [Uint8Array, Uint8Array][] = [], swaps: [{ leaving: Uint8Array; coming: Uint8Array }, Uint8Array][] = []) => ({
+const LATER = 4_000_000_000n;
+const waits = <T,>([what, by]: [T, Uint8Array], until = LATER) => [what, { by, until }] as const;
+const record = (removals: [Uint8Array, Uint8Array][] = [], swaps: [{ leaving: Uint8Array; coming: Uint8Array }, Uint8Array][] = [], until = LATER) => ({
   organisers: Object.assign([...keys], { member: (k: Uint8Array) => keys.some(same(k)) }),
-  removals, swaps, seats: { member: (h: Uint8Array) => h[0] === 9 },
+  removals: removals.map((r) => waits(r, until)), swaps: swaps.map((r) => waits(r, until)), seats: { member: (h: Uint8Array) => h[0] === 9 },
   members: { findPathForLeaf: () => undefined }, invites: { member: () => false },
 }) as unknown as Ledger;
 
@@ -22,6 +24,10 @@ it("shows what waits for a second yes, and hides what can't happen any more", ()
   const gone = pureCircuits.organiserKey(b(7)), coming = pureCircuits.organiserKey(b(6));
   const l = record([[b(9), keys[0]!], [b(9), gone], [b(4), keys[0]!]], [[{ leaving: keys[2]!, coming }, keys[1]!], [{ leaving: gone, coming }, keys[1]!], [{ leaving: keys[0]!, coming: keys[1]! }, keys[2]!]]);
   expect(requests(l)).toEqual([{ kind: "remove", invite: b(9), by: keys[0] }, { kind: "swap", leaving: keys[2], coming, by: keys[1] }]);
+});
+it("hides a request that ran out", () => {
+  const l = record([[b(9), keys[0]!]], [[{ leaving: keys[2]!, coming: pureCircuits.organiserKey(b(6)) }, keys[1]!]], 1000n);
+  expect([requests(l, 999_999).length, requests(l, 1_000_000).length]).toEqual([2, 0]);
 });
 it("takes an organiser code and nothing else, above all not a secret link", () => {
   const code = Array.from(keys[0]!, (x) => x.toString(16).padStart(2, "0")).join("");

@@ -4,11 +4,22 @@ Never use a wallet with real money in it.
 
 Preview works with wallets made by the scripts. Lace couldn't sync there when I tried on 29 December 2026, so if real people with Lace should use it, pick Preprod.
 
-1. Make a file called `.env.preview` with `MIDNIGHT_PREVIEW_ALICE_SEED` (puts the contract up), `MIDNIGHT_PREVIEW_BOB_SEED` (pays the fees) and `MIDNIGHT_PRIVATE_STATE_PASSWORD` (16 characters or more). Use new wallets. Both need test NIGHT from the faucet, the scripts turn it into DUST.
-2. `npx mnkit deploy --network preview`. The first run makes three organiser secrets in `.secrets/`. Back them up. The address goes in `deployments/preview.json`.
+1. Make a file called `.env.preview` with `MIDNIGHT_PREVIEW_ALICE_SEED` (puts the contract up), `MIDNIGHT_PREVIEW_BOB_SEED` (pays the fees) and `MIDNIGHT_PRIVATE_STATE_PASSWORD` (16 characters or more). Use new wallets. Both need test NIGHT from the faucet, the scripts turn it into DUST. If many people will use it at the same time, send the NIGHT to the fee wallet in several smaller payments and not one big one. Every piece of NIGHT makes its own DUST coin, and paying a fee locks a coin until the next block
+2. `npx mnkit deploy --network preview`. The first run makes three organiser secrets and three change keys in `.secrets/`. Back them up. The address goes in `deployments/preview.json`.
 3. `npm run site`, then `MIDNIGHT_NETWORK=preview npm start`
 4. `MIDNIGHT_NETWORK=preview npm run organiser-link https://your.site` saves three organiser links in `.secrets/`. Keep one, give the other two to two people you trust
-5. Now all three of you open the page, press "Make my organiser code" and swap the old codes for the new ones. Before that you have all three secrets on your computer, so it isn't really two out of three yet
+5. Now all three of you open the page, press "Make my organiser code" and swap the old codes for the new ones. Before that you have all three secrets on your computer, so it isn't really two out of three yet. Do it before the first vote, because whoever had the secrets when a vote was opened can read it forever
+6. Then all three press "Get ready to count". Without that nobody can open a vote
+
+The change keys are the ones that can repair the contract later, two out of three. Give them to three people too. Each of them runs `MIDNIGHT_NETWORK=preview npm run change-key mine` on their own computer and sends you the line it prints, that part isn't secret. Then you put it in place of one of yours:
+
+```bash
+export MIDNIGHT_NETWORK=preview
+CHANGE_KEY=1 npm run change-key swap <the old line> <their line>
+CHANGE_KEY=2 npm run change-key agree swap-key-preview.json
+```
+
+`agree` shows who goes out and who comes in, then sends it. `CHANGE_KEY=1 npm run change-key who` shows the three that are on the chain right now.
 
 For Preprod do the same with `PREPROD` and `.env.preprod`, plus `BLOCKFROST_PROJECT_ID`. That key is part of the indexer address, so the page never gets the address. It asks our server, which passes on only the page's own questions about our contract (`src/server/indexer.ts`).
 

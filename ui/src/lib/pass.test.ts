@@ -43,4 +43,24 @@ describe("error messages", () => {
     expect(plainReason({ type: "DAppConnectorAPIError", code: "Rejected", reason: "User rejected" })).toContain("You said no");
     expect(plainReason(undefined)).toContain("did not work");
   });
+  // The wallet's own words, from Midnight's browser guide.
+  it("say what to do when the wallet is on another network", () => {
+    for (const m of ["Network ID mismatch", "Unsupported network ID", "Invalid network ID"])
+      expect(plainReason({ type: "DAppConnectorAPIError", code: "InvalidRequest", reason: m }, "preprod")).toBe("Your wallet is on another network. Switch it to preprod, then try again.");
+  });
+  it("know a no when they see one", () => {
+    for (const m of ["Access to wallet api denied", "User rejected transaction", "The user did not approve this"]) expect(plainReason(new Error(m))).toContain("You said no");
+  });
+  it("tell a busy proof server from a missing one", () => {
+    expect(plainReason(new Error("Failed Proof Server response: Job Queue full"))).toBe("Too many proofs at once. Wait a few seconds, then try again.");
+    expect(plainReason(new Error('Proof Server request failed: url="http://127.0.0.1:6300/check"'))).toContain("The proof could not be made");
+  });
+  it("don't mistake other words for a proof", () => {
+    for (const m of ["Waiting for approval", "improve", "ProviderFailedError"]) expect(plainReason(new Error(m))).toBe("That did not work. Check your connection and try again.");
+  });
+  it("look inside the wallet's nested failures", () => {
+    expect(plainReason({ _id: "FiberFailure", message: "", cause: { _tag: "Fail", failure: { message: "User rejected transaction" } } })).toContain("You said no");
+    const loop: { cause?: unknown } = {}; loop.cause = loop;
+    expect(plainReason(loop)).toContain("did not work");
+  });
 });

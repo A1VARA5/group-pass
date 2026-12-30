@@ -130,6 +130,8 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await shots(member, '3-member');
     await member.getByRole('button', { name: 'Check in to Summer meetup' }).click();
     await member.getByText('one more stamp, with no name').waitFor();
+    // By the time it says so, the button is gone. With a real wallet somebody pressed it twice.
+    expect(await member.getByRole('button', { name: /Check in/ }).count()).toBe(0);
     await member.getByText('1 member checked in').waitFor();
     await shots(member, '4-checked-in');
     // The organiser sees that one member came, live, and no name anywhere.
@@ -145,17 +147,47 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await member.getByText('You are in', { exact: true }).waitFor();
     expect(await member.getByRole('button', { name: /Check in/ }).count()).toBe(0);
 
-    // A quick vote: sealed while it runs, counted afterwards.
+    // Votes are counted by two organisers, so all three get ready first.
+    const [second, third] = await Promise.all([person(), person()]);
+    await enter(second, `#organiser=${Buffer.from(secondSecret).toString('hex')}`);
+    await enter(third, `#organiser=${Buffer.from(thirdSecret).toString('hex')}`);
+    expect(await organiser.getByLabel('New yes or no vote').count()).toBe(0);
+    for (const p of [organiser, second, third]) {
+      await p.getByRole('button', { name: 'Get ready to count' }).click();
+      await p.getByText('You are ready to count votes.').waitFor();
+    }
+    // It takes three votes before anything is counted, so two organisers join as members too.
+    for (const p of [organiser, second]) {
+      await organiser.getByRole('button', { name: 'Make an invite' }).click();
+      await organiser.getByText('The invite is ready.').waitFor();
+      // They are connected already, so the link alone is enough.
+      await p.goto(url + new URL(await organiser.getByLabel('Send this to one person').inputValue()).hash);
+      await p.getByRole('button', { name: 'Join' }).click();
+      await p.getByRole('heading', { name: 'You are a member' }).waitFor();
+    }
     await organiser.getByLabel('New yes or no vote').fill('Pizza?');
     await organiser.getByLabel('Open for').selectOption('2');
     await organiser.getByRole('button', { name: 'Open vote' }).click();
-    await member.getByRole('button', { name: 'Yes to Pizza?' }).click();
-    await member.getByText('You voted yes').waitFor();
-    await organiser.getByText('1 sealed vote.').waitFor();
+    // All three at the same moment.
+    await Promise.all(([[member, 'Yes'], [organiser, 'Yes'], [second, 'No']] as const).map(async ([p, answer]) => {
+      await p.getByRole('button', { name: `${answer} to Pizza?` }).click();
+      await p.getByText('You voted. That is all you have to do.').waitFor({ timeout: 100_000 });
+    }));
+    await organiser.getByText('3 sealed votes').waitFor();
     await shots(member, '6-voted');
-    await member.getByRole('button', { name: 'Count my yes to Pizza?' }).click({ timeout: 180_000 });
-    await organiser.getByText('Yes 1, no 0. 1 of 1 counted.').waitFor();
-    await shots(organiser, '7-counted');
+    await organiser.getByRole('button', { name: 'Help count Pizza?' }).click({ timeout: 180_000 });
+    await organiser.getByText('Your part is in.').waitFor();
+    expect(await organiser.getByRole('button', { name: /Help count/ }).count()).toBe(0);
+    await shots(organiser, '7-one-part');
+    await second.getByRole('button', { name: 'Help count Pizza?' }).click();
+    await second.getByText('Counted. The total is on the public record.').waitFor();
+    // The member did nothing after voting, and sees the result.
+    await member.getByText('Yes 2, no 1. The contract checked the total.').waitFor();
+    await shots(member, '7-counted');
+
+    // Closing the event keeps the number.
+    await organiser.getByRole('button', { name: 'Close Summer meetup' }).click();
+    await member.getByText('1 member checked in. Closed').waitFor();
 
     // The organiser changes their mind. The member's own page notices by itself.
     await organiser.getByLabel('Remove a member').fill('not a link');
@@ -164,14 +196,12 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await organiser.getByLabel('Remove a member').fill(link);
     await organiser.getByRole('button', { name: 'Remove', exact: true }).click();
     await organiser.getByText('Waiting for another organiser').waitFor();
-    const second = await person();
-    await enter(second, `#organiser=${Buffer.from(secondSecret).toString('hex')}`);
     await second.getByRole('button', { name: /Agree to: Remove/ }).waitFor();
     await shots(second, '8-asked');
     await second.getByRole('button', { name: /Agree to: Remove/ }).click();
     await second.getByText('They are no longer a member.').waitFor();
     const members = organiser.locator('dl div', { hasText: 'Members' }).locator('dd');
-    await expect.poll(() => members.textContent(), { timeout: 60_000 }).toBe('0'); // who is in now, not who ever joined
+    await expect.poll(() => members.textContent(), { timeout: 60_000 }).toBe('2'); // who is in now, not who ever joined
     await shots(organiser, '5-removed');
     await member.getByRole('heading', { name: 'You are not a member yet' }).waitFor();
 

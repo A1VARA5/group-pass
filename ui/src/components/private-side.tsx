@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 import { useWallet } from "@/hooks/use-wallet";
-import { checkedIn, eventId, events, inviteFrom, inviteLink, keyFrom, keyText, myVote, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
+import { checkedIn, eventId, events, inviteFrom, inviteLink, iVoted, keyFrom, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
 import { pureCircuits, type Ledger } from "@/midnight/contract";
 import { openPass, type Pass } from "@/midnight/member-pass-api";
 import { useMidnightProviders } from "@/providers/midnight-providers";
 
-export function PrivateSide({ settings, record }: { settings: Settings; record: Ledger | null }) {
+export function PrivateSide({ settings, record, lookNow }: { settings: Settings; record: Ledger | null; lookNow: () => Promise<void> }) {
   const wallet = useWallet();
   const { providers, locked, error } = useMidnightProviders();
   const [pass, setPass] = useState<Pass | null>(null);
@@ -37,9 +37,9 @@ export function PrivateSide({ settings, record }: { settings: Settings; record: 
   let body: ReactNode;
   if (wallet.status !== "connected") body = <Connect invited={link.inviteCode !== undefined} />;
   else if (locked) body = <Unlock account={wallet.shieldedAddress ?? "wallet"} />;
-  else if (problem ?? error) body = <p role="alert">{problem ?? error}</p>;
+  else if (problem ?? error) body = <p role="alert">{problem ?? plainReason(error)}</p>;
   else if (!pass || !record) body = <p role="status">Opening your pass.</p>;
-  else body = <Actions pass={pass} record={record} address={settings.contractAddress} />;
+  else body = <Actions lookNow={lookNow} pass={pass} record={record} address={settings.contractAddress} />;
 
   return (
     <section className={wallet.status === "connected" ? "private inside" : "private"} aria-labelledby="title">
@@ -52,7 +52,7 @@ export function PrivateSide({ settings, record }: { settings: Settings; record: 
 }
 
 function Connect({ invited }: { invited: boolean }) {
-  const { wallets, selectedWalletKey, setSelectedWalletKey, connect, status, error } = useWallet();
+  const { wallets, selectedWalletKey, setSelectedWalletKey, connect, status, error, requestedNetworkId } = useWallet();
   return (
     <div className="step">
       <h2>{invited ? "You have been invited" : "Open your pass"}</h2>
@@ -66,7 +66,7 @@ function Connect({ invited }: { invited: boolean }) {
         </label>
       )}
       <button onClick={() => void connect()} disabled={status === "connecting"}>{status === "connecting" ? "Waiting for your wallet" : "Connect wallet"}</button>
-      {error && <p role="alert">{wallets.length === 0 ? "No Midnight wallet found in this browser. Install one, then reload this page." : error}</p>}
+      {error && <p role="alert">{wallets.length === 0 ? "No Midnight wallet found in this browser. Install one, then reload this page." : plainReason(error, requestedNetworkId)}</p>}
     </div>
   );
 }
@@ -96,7 +96,7 @@ function Unlock({ account }: { account: string }) {
   );
 }
 
-function Actions({ pass, record, address }: { pass: Pass; record: Ledger; address: string }) {
+function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledger; address: string; lookNow: () => Promise<void> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ bad: boolean; text: string } | null>(null);
   const [name, setName] = useState("");
@@ -110,18 +110,23 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
   const [copied, setCopied] = useState(false);
   const me = whoAmI(pass.state, record);
   const waiting = requests(record);
+  const ready = Number(record.ready.size());
+  const open = events(record).filter((e) => e.open);
   const ASKED = "You asked. Now another organiser has to agree.";
-  /** Did a different organiser already ask for this? Then our call is the second yes. */
-  const second = (by: Uint8Array | undefined) => by !== undefined && !sameKey(me.organiser, by);
-  const polls = votes(record).map((v) => ({ ...v, mine: myVote(pass.state, v.id, address, record) }));
+  const polls = votes(record).map((v) => ({ ...v, voted: iVoted(pass.state, v.id, address, record), seat: mySeat(pass.state, v.id, record) }));
 
-  const run = useCallback(async (what: string, job: () => Promise<unknown>, done: string) => {
+  const run = useCallback(async (what: string, job: () => Promise<unknown>, done: string, notYet?: string) => {
     setBusy(what);
     setMessage(null);
-    try { await job(); setMessage({ bad: false, text: done }); return true; }
+    try {
+      const finished = await job(); // the chain decides if this was the last yes, not what the page showed a moment ago
+      await lookNow();
+      setMessage({ bad: false, text: notYet && !finished ? notYet : done });
+      return true;
+    }
     catch (e) { setMessage({ bad: true, text: plainReason(e) }); return false; }
     finally { setBusy(null); }
-  }, []);
+  }, [lookNow]);
 
   async function newInvite() {
     const code = crypto.getRandomValues(new Uint8Array(32));
@@ -136,14 +141,13 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
   async function openVote(e: FormEvent) {
     e.preventDefault();
     const ends = BigInt(Math.floor(Date.now() / 1000) + Number(minutes) * 60);
-    if (await run("vote", async () => pass.openVote(eventId(question), ends), `${question.trim()} is open for votes`)) setQuestion("");
+    if (await run("vote", async () => pass.openVote(eventId(question), ends, record), `${question.trim()} is open for votes`)) setQuestion("");
   }
   async function remove(e: FormEvent) {
     e.preventDefault();
     let invite: Uint8Array;
     try { invite = pureCircuits.inviteHash(inviteFrom(leaving)); } catch (e) { setMessage({ bad: true, text: plainReason(e) }); return; }
-    const by = waiting.find((r) => r.kind === "remove" && sameKey(r.invite, invite))?.by;
-    if (await run("remove", () => pass.remove(invite), second(by) ? "They are no longer a member." : ASKED)) setLeaving("");
+    if (await run("remove", () => pass.remove(invite), "They are no longer a member.", ASKED)) setLeaving("");
   }
   async function swap(e: FormEvent) {
     e.preventDefault();
@@ -151,8 +155,7 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
     try { coming = keyFrom(incoming); } catch (e) { setMessage({ bad: true, text: plainReason(e) }); return; }
     const old = [...record.organisers].find((k) => keyText(k) === outgoing);
     if (!old) return;
-    const by = waiting.find((r) => r.kind === "swap" && sameKey(r.leaving, old) && sameKey(r.coming, coming))?.by;
-    if (await run("swap", () => pass.swapOrganiser(old, coming), second(by) ? "The new organiser is in." : ASKED)) { setIncoming(""); setOutgoing(""); }
+    if (await run("swap", () => pass.swapOrganiser(old, coming), "The new organiser is in.", ASKED)) { setIncoming(""); setOutgoing(""); }
   }
 
   return (
@@ -161,8 +164,8 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
         <div className="step">
           <h2>You are a member</h2>
           <ul className="mine">
-            {events(record).map((e) => {
-              const done = checkedIn(pass.state, e.id, record);
+            {open.map((e) => {
+              const done = checkedIn(pass.state, e.id, address, record);
               return (
                 <li key={e.key}>
                   <span>{e.name}</span>
@@ -175,7 +178,7 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
               );
             })}
           </ul>
-          {events(record).length === 0 && <p>There is nothing to check in to yet.</p>}
+          {open.length === 0 && <p>There is nothing to check in to yet.</p>}
         </div>
       ) : me.inviteWorks ? (
         <div className="step">
@@ -190,38 +193,40 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
         </div>
       )}
 
-      {(me.member || polls.some((v) => v.mine !== undefined)) && polls.length > 0 && (
+      {(me.member || polls.some((v) => v.seat !== undefined)) && polls.length > 0 && (
         <div className="step">
           <h2>Votes</h2>
           <ul className="mine">
             {polls.map((v) => (
               <li key={v.key}>
                 <span>{v.question}</span>
-                {v.phase === "open" && v.mine !== undefined && <strong>You voted {v.mine ? "yes" : "no"}. Come back after {when(v.ends)} to have it counted.</strong>}
-                {v.phase === "open" && v.mine === undefined && (
+                {v.phase === "open" && v.voted && <strong>You voted. That is all you have to do.</strong>}
+                {v.phase === "open" && !v.voted && me.member && (
                   <span className="answers">
                     {[true, false].map((answer) => (
-                      <button key={String(answer)} disabled={busy !== null} onClick={() => void run(v.key, () => pass.cast(v.id, answer), "Your vote is sealed. Nobody can open it, and you have to come back to have it counted.")}>
+                      <button key={String(answer)} disabled={busy !== null} onClick={() => void run(v.key, () => pass.cast(v.id, answer), "Your vote is sealed and in the box. It will never be opened, only counted.")}>
                         {answer ? "Yes" : "No"}<span className="hidden"> to {v.question}</span>
                       </button>
                     ))}
                   </span>
                 )}
-                {v.phase === "counting" && v.mine !== undefined && (
-                  <button disabled={busy !== null} onClick={() => void run(v.key, () => pass.count(v.id, v.mine!), "Your vote is counted.")}>Count my {v.mine ? "yes" : "no"}<span className="hidden"> to {v.question}</span></button>
-                )}
-                {v.phase !== "open" && (v.mine === undefined || v.phase === "done") && <strong>{v.mine === undefined ? "Nothing of yours left to count" : "Yours was not counted in time"}</strong>}
+                {v.phase === "open" && !v.voted && !me.member && <strong>Open until {when(v.ends)}</strong>}
+                {v.phase === "counting" && (v.seat !== undefined && v.helped !== v.seat ? (
+                  <button disabled={busy !== null} onClick={() => void run(v.key, () => pass.helpCount(v.id, v.seat!), "Counted. The total is on the public record.", "Your part is in. Now one more organiser has to do the same.")}>Help count<span className="hidden"> {v.question}</span></button>
+                ) : <strong>Waiting for {v.helped === undefined ? "two organisers" : "one more organiser"} to count it</strong>)}
+                {v.phase === "few" && <strong>Fewer than 3 people voted, so it stays sealed</strong>}
+                {v.phase === "done" && <strong>Yes {Number(v.yes)}, no {Number(v.sealed - v.yes!)}</strong>}
               </li>
             ))}
           </ul>
-          <p>The public record never says who voted. Our server sees your internet address when it pays for the counting, so it could match that to your answer. It does not save it.</p>
+          <p>Nobody can see what one person voted, only the total, and only if at least 3 people voted. Two organisers who break the rules together could open single votes, and guess whose one is if they know when that person voted.</p>
         </div>
       )}
 
       {me.organiser && (
         <div className="step">
           <h2>You are an organiser</h2>
-          <p>There are three of you, and you are <code>{shortKey(me.organiser)}</code>. Two have to agree before anyone is removed or replaced.</p>
+          <p>There are three of you, and you are <code>{shortKey(me.organiser)}</code>. Two have to agree before anyone is removed or replaced. A request runs out after six days.</p>
           {waiting.length > 0 && (
             <ul className="mine" aria-label="Waiting for a second organiser">
               {waiting.map((r) => {
@@ -230,7 +235,7 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
                   <li key={what}>
                     <span>{what}. Asked by {sameKey(me.organiser, r.by) ? "you" : shortKey(r.by)}.</span>
                     {sameKey(me.organiser, r.by) ? <strong>Waiting for another organiser</strong> : (
-                      <button disabled={busy !== null} onClick={() => void run(what, () => r.kind === "remove" ? pass.remove(r.invite) : pass.swapOrganiser(r.leaving, r.coming), r.kind === "remove" ? "They are no longer a member." : "The new organiser is in.")}>Agree<span className="hidden"> to: {what}</span></button>
+                      <button disabled={busy !== null} onClick={() => void run(what, () => r.kind === "remove" ? pass.remove(r.invite) : pass.swapOrganiser(r.leaving, r.coming), r.kind === "remove" ? "They are no longer a member." : "The new organiser is in.", ASKED)}>Agree<span className="hidden"> to: {what}</span></button>
                     )}
                   </li>
                 );
@@ -244,20 +249,38 @@ function Actions({ pass, record, address }: { pass: Pass; record: Ledger; addres
             </label>
             <button disabled={busy !== null || !name.trim()}>{busy === "event" ? "Opening" : "Open event"}</button>
           </form>
-          <form className="row" onSubmit={(e) => void openVote(e)}>
-            <label>New yes or no vote
-              <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Move to the park?" />
-            </label>
-            <label>Open for
-              <select value={minutes} onChange={(e) => setMinutes(e.target.value)}>
-                <option value="2">2 minutes</option>
-                <option value="60">1 hour</option>
-                <option value="1440">1 day</option>
-                <option value="10080">1 week</option>
-              </select>
-            </label>
-            <button disabled={busy !== null || !question.trim()}>{busy === "vote" ? "Opening" : "Open vote"}</button>
-          </form>
+          {open.length > 0 && (
+            <ul className="mine" aria-label="Open events">
+              {open.map((e) => (
+                <li key={e.key}>
+                  <span>{e.name}</span>
+                  <button disabled={busy !== null} onClick={() => void run(`close-${e.key}`, () => pass.closeEvent(e.id), `${e.name} is closed. The number stays.`)}>Close<span className="hidden"> {e.name}</span></button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!record.ready.member(me.organiser) && (
+            <div className="row">
+              <p>Votes are counted by organisers, two at a time. Do this once, so you can be one of them.</p>
+              <button disabled={busy !== null} onClick={() => void run("ready", pass.getReady, "You are ready to count votes.")}>{busy === "ready" ? "Making the proof" : "Get ready to count"}</button>
+            </div>
+          )}
+          {ready < 3 ? <p>You can open a vote once all three organisers are ready to count. {ready} of 3 are.</p> : (
+            <form className="row" onSubmit={(e) => void openVote(e)}>
+              <label>New yes or no vote
+                <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Move to the park?" />
+              </label>
+              <label>Open for
+                <select value={minutes} onChange={(e) => setMinutes(e.target.value)}>
+                  <option value="2">2 minutes</option>
+                  <option value="60">1 hour</option>
+                  <option value="1440">1 day</option>
+                  <option value="10080">1 week</option>
+                </select>
+              </label>
+              <button disabled={busy !== null || !question.trim()}>{busy === "vote" ? "Opening" : "Open vote"}</button>
+            </form>
+          )}
           <button disabled={busy !== null} onClick={() => void newInvite()}>{busy === "invite" ? "Making the invite" : "Make an invite"}</button>
           {invite && (
             <div className="row">
@@ -305,7 +328,7 @@ function Proving() {
   return (
     <details>
       <summary>Where proofs are made</summary>
-      <p>Whoever makes the proof sees your secret, so it only ever happens on your side.</p>
+      <p>Whoever makes the proof sees your secret. Your wallet makes it wherever its own settings say, so pick this computer or the wallet itself there, never a server somewhere else.</p>
       <label><input type="radio" name="proving" checked={proving.mode === "wallet"} onChange={() => setProving({ ...proving, mode: "wallet" })} /> In my wallet</label>
       <label><input type="radio" name="proving" checked={proving.mode === "local"} onChange={() => setProving({ ...proving, mode: "local" })} /> A proof server on this computer</label>
     </details>

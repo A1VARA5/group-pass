@@ -1,0 +1,58 @@
+// The three keys that can change the contract's rules. Two holders together put a new one in.
+//   npm run change-key mine                       makes your own key and prints its public half
+//   npm run change-key who                        shows the three on the chain right now
+//   npm run change-key swap <leaving> <coming>    asks for it, and saves a file to send to another holder
+//   npm run change-key agree <file>               signs that file and sends it to the chain
+// Your key comes from .secrets/change-key-mine-<network>.txt, or set CHANGE_KEY=1, 2 or 3 for one the deploy made.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { startWallet } from '@midnightntwrk/mnkit-wallet';
+import { signatureVerifyingKey } from '@midnightntwrk/midnight-js-protocol/v9';
+import pino from 'pino';
+import { loadEnv } from 'vite';
+import { WebSocket } from 'ws';
+import { changeKeyFor } from '../contract/deploy-args.js';
+import { zkConfigPath } from '../contract/index.js';
+import { sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
+import { readDeployments } from '../src/deployments.js';
+import { buildProviders } from '../src/providers.js';
+
+// @ts-expect-error the indexer client looks for a browser WebSocket
+globalThis.WebSocket = WebSocket;
+
+const network = process.env['MIDNIGHT_NETWORK'] ?? 'local';
+const [what, first, second] = process.argv.slice(2);
+const which = process.env['CHANGE_KEY'] ?? 'mine';
+if (!['1', '2', '3', 'mine'].includes(which)) throw new Error('CHANGE_KEY is 1, 2, 3 or mine');
+const key = changeKeyFor(network, (which === 'mine' ? which : Number(which)) as 1 | 2 | 3 | 'mine');
+
+if (what === 'mine') {
+  console.log(`Send this to a key holder, it is not a secret:\n${signatureVerifyingKey(key).value}`);
+} else if (what === 'who' || (what === 'swap' && first && second) || (what === 'agree' && first)) {
+  for (const [k, v] of Object.entries(loadEnv(network, fileURLToPath(new URL('../', import.meta.url)), ''))) process.env[k] ??= v;
+  const { getConfig } = await import('../src/config.js');
+  const config = getConfig(), logger = pino({ level: 'warn' });
+  const address = readDeployments(network)?.contracts['member-pass']?.address;
+  if (!address) throw new Error(`Nothing is deployed on ${network}`);
+  const wallet = await startWallet(logger, { walletNetworkId: config.networkId, ...config }, { network, faucet: config.faucet, syncTimeoutMs: 120 * 60_000 });
+  try {
+    const providers = buildProviders(wallet, zkConfigPath, config), rules = await whoCanChange(providers, address);
+    if (what === 'who') {
+      console.log(rules.committee.map((h) => h.value).join('\n'), `\nIt takes ${rules.threshold} of them`);
+    } else if (what === 'swap') {
+      const file = `swap-key-${network}.json`;
+      writeFileSync(file, JSON.stringify(sign(swapHolder(address, rules, first, second!), rules, key), null, 2), { flag: 'wx' });
+      console.log(`Saved in ${file}. Send it to another key holder.`);
+    } else {
+      const change = JSON.parse(readFileSync(first, 'utf8')) as Change;
+      if (change.address !== address) throw new Error('This is about another contract');
+      const now = rules.committee.map((h) => h.value), next = change.holders.map((h) => h.value);
+      console.log('Goes out:', now.filter((h) => !next.includes(h)).join(), '\nComes in:', next.filter((h) => !now.includes(h)).join());
+      await sendChange(providers, sign(change, rules, key));
+      console.log('Done. The chain has the new three.');
+    }
+  } finally { await wallet.stop(); }
+} else {
+  console.log('npm run change-key mine | who | swap <leaving> <coming> | agree <file>');
+  process.exitCode = 1;
+}

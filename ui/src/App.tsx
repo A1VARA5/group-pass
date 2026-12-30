@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { PrivateSide } from "./components/private-side";
 import { PublicSide } from "./components/public-side";
 import { keepAsking } from "./lib/poll";
@@ -12,9 +12,14 @@ export function App({ settings }: { settings: Settings }) {
 
   useEffect(() => keepAsking(publicRecord(settings), (l) => { setRecord(l); setLost(false); }, () => setLost(true), 8_000), [settings]);
 
+  /** Right after a call lands, or its button would still be there until the next look and people press it twice. */
+  const lookNow = useCallback(async () => {
+    try { setRecord(await publicRecord(settings)()); } catch { /* the regular look above says when the connection is lost */ }
+  }, [settings]);
+
   return (
     <main>
-      <PrivateSide settings={settings} record={record} />
+      <PrivateSide settings={settings} record={record} lookNow={lookNow} />
       <PublicSide record={record} lost={lost} />
     </main>
   );

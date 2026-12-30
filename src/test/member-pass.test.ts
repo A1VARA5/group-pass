@@ -3,8 +3,8 @@
 import { randomBytes } from 'node:crypto';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createUnprovenCallTx, deployContract, submitCallTx, type DeployedContract, type Ledger9ContractProviders } from '@midnightntwrk/midnight-js-contracts';
-import { LedgerParameters, Transaction } from '@midnightntwrk/midnight-js-protocol/v9';
+import { createUnprovenCallTx, deployContract, submitCallTx, submitRemoveVerifierKeyTx, type DeployedContract, type Ledger9ContractProviders } from '@midnightntwrk/midnight-js-contracts';
+import { ContractOperationVersion, LedgerParameters, MaintenanceUpdate, sampleSigningKey, signatureVerifyingKey, signData, Transaction, VerifierKeyRemove, type SigningKey } from '@midnightntwrk/midnight-js-protocol/v9';
 import { MidnightWalletProvider, startWallet, syncWallet } from '@midnightntwrk/mnkit-wallet';
 import type { EnvironmentConfiguration } from '@midnightntwrk/testkit-js';
 import pino from 'pino';
@@ -12,9 +12,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { CompiledMemberPassContract, ledger, pureCircuits, zkConfigPath, type Contract } from '../../contract/index.js';
 import { createMemberPassPrivateState, randomSecret, type MemberPassPrivateState } from '../../contract/witnesses.js';
+import { anyBox, askUntil, findTotal } from '../../contract/count.js';
 import { getConfig } from '../config.js';
 import { again } from '../../ui/src/lib/again.js';
 import { askToPay, freeProviders, lockWithoutFee } from '../free-user.js';
+import { sendChange, shareRules, sign, submit, swapHolder, whoCanChange } from '../change-keys.js';
 import { buildProviders, ledgerState, type MemberPassProviders } from '../providers.js';
 import { createApp } from '../server/app.js';
 import { createPayer } from '../server/payer.js';
@@ -44,6 +46,8 @@ describe(`Member pass (${network})`, () => {
   let server: Server, url: string, address: string, otherAddress: string;
   const organiserSecret = randomSecret(), secondSecret = randomSecret(), thirdSecret = randomSecret();
   const inviteCode = randomSecret();
+  const changeKeys = [1, 2, 3].map(() => sampleSigningKey());
+  let oldKey: SigningKey;
 
   const read = async () => ledger(ledgerState(await rich.publicDataProvider.queryContractState(address)));
   const dust = async (w: MidnightWalletProvider) => (await w.wallet.waitForSyncedState()).dust.balance(new Date());
@@ -72,6 +76,8 @@ describe(`Member pass (${network})`, () => {
     rich = buildProviders(payer, zkConfigPath, config);
     address = await deploy();
     otherAddress = await deploy();
+    oldKey = await rich.privateStateProvider.getSigningKey(address as never) as SigningKey;
+    await shareRules(rich, address, changeKeys.map(signatureVerifyingKey)); // the other one stays the way Midnight.js leaves it
     server = createApp({
       logger, limits: new Limits(1000, 1000), pay: createPayer(payer, address, MAX_FEE), connect: [],
       settings: { networkId: config.networkId, contractAddress: address }, indexer: { http: config.indexer, ws: config.indexerWS }, reads: new Limits(1000, 1000),
@@ -89,7 +95,7 @@ describe(`Member pass (${network})`, () => {
     await be('second', createMemberPassPrivateState({ organiserSecret: secondSecret }));
     await be('member', createMemberPassPrivateState({ inviteCode }));
     await call('organiser', 'invite', pureCircuits.inviteHash(inviteCode));
-    await call('organiser', 'openEvent', MEETUP);
+    await call('organiser', 'setEvent', MEETUP, true);
     await call('member', 'join');
     // Two check ins, both finished before either is paid for: the classic double spend.
     const [first, second] = [await prepare('member', 'checkIn', [MEETUP]), await prepare('member', 'checkIn', [MEETUP])];
@@ -116,7 +122,7 @@ describe(`Member pass (${network})`, () => {
       await be(who, createMemberPassPrivateState({ inviteCode: code }));
       await call(who, 'join');
     }
-    await call('organiser', 'openEvent', PARTY);
+    await call('organiser', 'setEvent', PARTY, true);
     // Both proofs are made before either one lands.
     const ready = [await prepare('anna', 'checkIn', [PARTY]), await prepare('ben', 'checkIn', [PARTY])];
     const count = async () => (await read()).checkIns.lookup(PARTY).read();
@@ -141,38 +147,94 @@ describe(`Member pass (${network})`, () => {
       await be(who, createMemberPassPrivateState({ inviteCode: code }));
       await call(who, 'join');
     }
-    await call('organiser', 'openEvent', LATER);
+    await call('organiser', 'setEvent', LATER, true);
     const early = await prepare('cara', 'checkIn', [LATER]); // a good proof, kept for later
-    await call('organiser', 'remove', pureCircuits.inviteHash(codes.cara));
-    expect(await reason(call('organiser', 'remove', pureCircuits.inviteHash(codes.cara)))).toContain('You already asked');
+    await call('organiser', 'remove', pureCircuits.inviteHash(codes.cara), askUntil());
+    expect(await reason(call('organiser', 'remove', pureCircuits.inviteHash(codes.cara), askUntil()))).toContain('You already asked');
     expect((await read()).removals.size()).toBe(1n);
-    await call('second', 'remove', pureCircuits.inviteHash(codes.cara));
+    await call('second', 'remove', pureCircuits.inviteHash(codes.cara), askUntil());
     expect(await reason(askToPay(url, early))).toContain('did not accept');
     expect(await reason(call('cara', 'checkIn', LATER))).toContain('You are not a member');
     await call('dan', 'checkIn', LATER);
     expect((await read()).checkIns.lookup(LATER).read()).toBe(1n);
   });
 
-  it('a secret vote, start to finish, with the real clock', async () => {
-    const PIZZA = new TextEncoder().encode('Pizza?'.padEnd(32, '\0'));
-    for (const who of ['eve', 'finn']) {
+  it('a secret vote with the real clock: two people vote at the same moment, two organisers count, nobody comes back', async () => {
+    const start = Date.now(), at = (what: string) => console.log(`${what}: ${Math.round((Date.now() - start) / 1000)} s`);
+    const PIZZA = new TextEncoder().encode('Pizza?'.padEnd(32, '\0')), KEYS = [organiserSecret, secondSecret, thirdSecret].map((s) => pureCircuits.organiserKey(s));
+    await be('third', createMemberPassPrivateState({ organiserSecret: thirdSecret }));
+    for (const who of ['organiser', 'second', 'third']) await call(who, 'getReady');
+    for (const who of ['eve', 'finn', 'gail', 'hana']) {
       const code = randomSecret();
       await call('organiser', 'invite', pureCircuits.inviteHash(code));
       await be(who, createMemberPassPrivateState({ inviteCode: code }));
       await call(who, 'join');
     }
-    const ends = BigInt(Math.floor(Date.now() / 1000) + 100);
-    await call('organiser', 'openVote', PIZZA, ends);
-    await call('eve', 'cast', PIZZA, true);
-    expect(await reason(call('eve', 'cast', PIZZA, false))).toContain('You already voted');
-    const late = await prepare('finn', 'cast', [PIZZA, false]); // a good vote, sent too late
-    expect(await reason(call('eve', 'count', PIZZA, true))).toContain('Voting is still open');
+    at('four people joined');
+    const ends = BigInt(Math.floor(Date.now() / 1000) + 360);
+    await call('organiser', 'openVote', PIZZA, ends, KEYS);
+    const one = await prepare('eve', 'cast', [PIZZA, true, 1n]);
+    console.log('one vote:', one.length, 'bytes, fee', Transaction.deserialize('signature', 'proof', 'binding', one).fees(LedgerParameters.initialParameters()));
+    const sealed = async () => (await read()).sealedVotes.lookup(PIZZA).read();
+    // The worst case: both in the same box at the same moment. One of them has to make a new proof, like the page does.
+    let tries = 0;
+    await Promise.all(['eve', 'finn'].map((who) => again(() => { tries++; return call(who, 'cast', PIZZA, true, 1n); }, 5)));
+    console.log('TWO VOTES IN ONE BOX, tries:', tries);
+    expect(tries).toBeGreaterThan(2); // or they never met, and this proves nothing
+    await call('gail', 'cast', PIZZA, false, anyBox());
+    await expect.poll(sealed, { timeout: 60_000, interval: 1000 }).toBe(3n);
+    expect(await reason(call('eve', 'cast', PIZZA, false, 5n))).toContain('You already voted');
+    expect(await reason(call('organiser', 'helpCount', PIZZA, 0n, 0n))).toContain('Voting is still open');
+    at('everyone voted');
+    const late = await prepare('hana', 'cast', [PIZZA, false, 3n]); // a good vote, sent too late
     await new Promise((r) => setTimeout(r, Math.max(0, Number(ends) * 1000 - Date.now()) + 15_000));
-    expect(await reason(askToPay(url, late))).toContain('did not accept');
-    expect(await reason(call('eve', 'count', PIZZA, false))).toContain('That is not what you voted');
-    await call('eve', 'count', PIZZA, true);
+    // It lands in a block and fails there, so our server can have paid for it. What matters is that it doesn't count.
+    await askToPay(url, late).catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 13_000));
+    expect([await sealed(), (await read()).voted.lookup(PIZZA).size()]).toEqual([3n, 3n]);
+    at('voting is over');
+    await call('third', 'helpCount', PIZZA, 2n, 0n);
+    const total = findTotal(await read(), PIZZA, 0, organiserSecret)!;
+    expect(total).toBe(2n);
+    expect(await reason(call('organiser', 'helpCount', PIZZA, 0n, 1n))).toContain('That is not the total');
+    await call('organiser', 'helpCount', PIZZA, 0n, total);
     const l = await read();
-    expect([l.sealedVotes, l.yes, l.no].map((m) => m.lookup(PIZZA).read())).toEqual([1n, 1n, 0n]);
+    expect([l.sealedVotes.lookup(PIZZA).read(), l.results.lookup(PIZZA), l.boxes.size()]).toEqual([3n, 2n, 0n]);
+    at('counted');
+  }, 900_000); // six minutes of it is the vote being open for real
+
+  it('a closed event keeps its number and lets nobody in, not even with a proof made before', async () => {
+    const early = await prepare('dan', 'checkIn', [MEETUP]);
+    const before = (await read()).checkIns.lookup(MEETUP).read();
+    await call('second', 'setEvent', MEETUP, false);
+    expect(await reason(askToPay(url, early))).toContain('did not accept');
+    expect(await reason(call('dan', 'checkIn', MEETUP))).toContain('This event is closed');
+    const l = await read();
+    expect([l.checkIns.lookup(MEETUP).read(), l.stamps.member(MEETUP)]).toEqual([before, false]);
+  });
+
+  it('two of three keys can change the rules, one can not, and neither can the key it was deployed with', async () => {
+    // stopping one action is the smallest change of the rules
+    const change = (at: string) => submitRemoveVerifierKeyTx(rich as Ledger9ContractProviders, CompiledMemberPassContract as never, at as never, 'getReady' as never);
+    expect((await whoCanChange(rich, otherAddress)).committee.length).toBe(1);
+    await change(otherAddress); // the way Midnight.js leaves a contract, one key is enough
+    const stop = async (...signers: [bigint, SigningKey][]) => {
+      const { counter } = await whoCanChange(rich, address);
+      const update = new MaintenanceUpdate(address, [new VerifierKeyRemove('getReady', new ContractOperationVersion('v4'))], counter);
+      return submit(rich, signers.reduce((u, [seat, k]) => u.addSignature(seat, signData(k, update.dataToSign)), update));
+    };
+    const [a, b, c] = changeKeys as [SigningKey, SigningKey, SigningKey];
+    for (const signers of [[[0n, oldKey]], [[0n, a]], [[0n, a], [1n, a]], [[0n, a], [1n, oldKey]]] as [bigint, SigningKey][][])
+      expect(await reason(stop(...signers))).not.toContain('ACCEPTED');
+    expect((await whoCanChange(rich, address)).counter).toBe(1n); // nothing got through
+    // The third key got lost. The other two put a new one in, and the lost one is worthless.
+    const fresh = sampleSigningKey(), rules = await whoCanChange(rich, address);
+    const asked = sign(swapHolder(address, rules, signatureVerifyingKey(c).value, signatureVerifyingKey(fresh).value), rules, a);
+    expect(await reason(sendChange(rich, asked))).not.toContain('ACCEPTED');
+    await sendChange(rich, sign(asked, rules, b));
+    expect(await reason(stop([0n, a], [2n, c]))).not.toContain('ACCEPTED');
+    await stop([1n, b], [2n, fresh]); // and two of the new three can
+    expect((await whoCanChange(rich, address)).counter).toBe(3n);
   }, 600_000);
 
   it('two organisers lock out a stolen link, and a call the thief had ready is worthless', async () => {
@@ -180,8 +242,8 @@ describe(`Member pass (${network})`, () => {
     await be('thief', createMemberPassPrivateState({ organiserSecret: thirdSecret }));
     await be('fresh', createMemberPassPrivateState({ organiserSecret: fresh }));
     const ready = await prepare('thief', 'invite', [randomSecret()]);
-    await call('organiser', 'swapOrganiser', key(thirdSecret), key(fresh));
-    await call('second', 'swapOrganiser', key(thirdSecret), key(fresh));
+    await call('organiser', 'swapOrganiser', key(thirdSecret), key(fresh), askUntil());
+    await call('second', 'swapOrganiser', key(thirdSecret), key(fresh), askUntil());
     expect(await reason(askToPay(url, ready))).toContain('did not accept');
     expect(await reason(call('thief', 'invite', randomSecret()))).toContain('Only an organiser can do this');
     await call('fresh', 'invite', randomSecret());
@@ -189,21 +251,21 @@ describe(`Member pass (${network})`, () => {
   });
 
   it('the contract refuses on a real network too', async () => {
-    expect(await reason(call('member', 'checkIn', MEETUP))).toContain('You already checked in to this event');
+    expect(await reason(call('anna', 'checkIn', PARTY))).toContain('You already checked in to this event');
     await be('stranger', createMemberPassPrivateState({ inviteCode: randomSecret(), organiserSecret: randomSecret() }));
     expect(await reason(call('stranger', 'join'))).toContain('This invite is not valid or was already used');
-    expect(await reason(call('stranger', 'checkIn', MEETUP))).toContain('You are not a member yet');
-    expect(await reason(call('stranger', 'openEvent', MEETUP))).toContain('Only an organiser can do this');
+    expect(await reason(call('stranger', 'checkIn', PARTY))).toContain('You are not a member yet');
+    expect(await reason(call('stranger', 'setEvent', MEETUP, true))).toContain('Only an organiser can do this');
   });
 
   it('a perfect call to somebody else\'s contract is not paid for', async () => {
     await be('organiser', createMemberPassPrivateState({ organiserSecret }), otherAddress);
-    const foreign = await prepare('organiser', 'openEvent', [MEETUP], otherAddress);
+    const foreign = await prepare('organiser', 'setEvent', [MEETUP, true], otherAddress);
     expect(await reason(askToPay(url, foreign))).toContain('Only calls to the member pass are paid for');
   });
 
   it('a call changed on the way is refused', async () => {
-    const good = await prepare('organiser', 'openEvent', [randomSecret()]);
+    const good = await prepare('organiser', 'setEvent', [randomSecret(), true]);
     let accepted = 0;
     for (const at of [0.2, 0.4, 0.6, 0.8]) {
       const bad = Uint8Array.from(good);

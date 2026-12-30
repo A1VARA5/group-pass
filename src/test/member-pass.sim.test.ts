@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { Sim, assertNotInPublicState, expectRejects } from '@midnightntwrk/mnkit-sim';
 import { Contract, ledger, pureCircuits } from '../../contract/managed/member-pass/contract/index.js';
+import { askUntil } from '../../contract/count.js';
+import { boss, group, inviteOf, name } from './group.js';
 import { createMemberPassPrivateState, randomSecret, witnesses, type MemberPassPrivateState } from '../../contract/witnesses.js';
 
 const MEETUP = new TextEncoder().encode('meetup'.padEnd(32, '\0'));
@@ -32,12 +34,12 @@ async function addMember(sim: World): Promise<MemberPassPrivateState> {
 
 /** Two organisers, because one alone only asks. */
 async function remove(sim: World, invite: Uint8Array) {
-  for (const who of [ORGANISER, SECOND]) { sim.privateState = who; await sim.call('remove', invite); }
+  for (const who of [ORGANISER, SECOND]) { sim.privateState = who; await sim.call('remove', invite, askUntil()); }
 }
 
 async function open(sim: World, event = MEETUP) {
   sim.privateState = ORGANISER;
-  await sim.call('openEvent', event);
+  await sim.call('setEvent', event, true);
 }
 
 describe('normal use', () => {
@@ -68,7 +70,7 @@ describe('cheating', () => {
     const sim = await deploy();
     sim.privateState = createMemberPassPrivateState({ organiserSecret: randomSecret() });
     await expectRejects(() => sim.call('invite', randomSecret()), 'Only an organiser can do this');
-    await expectRejects(() => sim.call('openEvent', MEETUP), 'Only an organiser can do this');
+    await expectRejects(() => sim.call('setEvent', MEETUP, true), 'Only an organiser can do this');
     expect(sim.ledger().invites.size()).toBe(0n);
   });
 
@@ -105,7 +107,7 @@ describe('cheating', () => {
   it('an event nobody opened, or opened twice', async () => {
     const sim = await deploy();
     await open(sim);
-    await expectRejects(() => sim.call('openEvent', MEETUP), 'This event already exists');
+    await expectRejects(() => sim.call('setEvent', MEETUP, true), 'This event already exists');
     sim.privateState = await addMember(sim);
     await expectRejects(() => sim.call('checkIn', PARTY), 'There is no such event');
   });
@@ -182,11 +184,11 @@ describe('removing a member', () => {
     const sim = await deploy();
     const person = await addMember(sim);
     sim.privateState = createMemberPassPrivateState({ organiserSecret: randomSecret() });
-    await expectRejects(() => sim.call('remove', inviteOf(person)), 'Only an organiser can do this');
+    await expectRejects(() => sim.call('remove', inviteOf(person), askUntil()), 'Only an organiser can do this');
     sim.privateState = ORGANISER;
-    await expectRejects(() => sim.call('remove', pureCircuits.inviteHash(randomSecret())), 'Nobody joined with this invite');
+    await expectRejects(() => sim.call('remove', pureCircuits.inviteHash(randomSecret()), askUntil()), 'Nobody joined with this invite');
     await remove(sim, inviteOf(person));
-    await expectRejects(() => sim.call('remove', inviteOf(person)), 'Nobody joined with this invite');
+    await expectRejects(() => sim.call('remove', inviteOf(person), askUntil()), 'Nobody joined with this invite');
   });
 
   it("the organiser's own page can't take out the wrong person", async () => {
@@ -196,9 +198,9 @@ describe('removing a member', () => {
     const other = await addMember(sim);
     wrong = envelopeOf(other);
     sim.privateState = ORGANISER;
-    await sim.call('remove', inviteOf(person));
+    await sim.call('remove', inviteOf(person), askUntil());
     sim.privateState = SECOND;
-    await expectRejects(() => sim.call('remove', inviteOf(person)), 'This path belongs to someone else');
+    await expectRejects(() => sim.call('remove', inviteOf(person), askUntil()), 'This path belongs to someone else');
     expect(sim.ledger().seats.size()).toBe(2n);
   });
 
@@ -217,7 +219,7 @@ describe('privacy', () => {
     const person = await addMember(sim);
     sim.privateState = person;
     const { ledger: l } = await sim.call('checkIn', MEETUP);
-    expect(Object.keys(l).sort()).toEqual(['ballots', 'checkIns', 'events', 'invites', 'members', 'no', 'organisers', 'removals', 'sealedVotes', 'seats', 'swaps', 'usedPasses', 'votes', 'yes']);
+    expect(Object.keys(l).sort()).toEqual(['boxes', 'checkIns', 'events', 'invites', 'members', 'organisers', 'parts', 'ready', 'removals', 'results', 'sealedVotes', 'seats', 'stamps', 'swaps', 'voted', 'votes']);
     assertNotInPublicState(l, {
       secret: person.secret,
       randomness: person.randomness,
@@ -233,6 +235,37 @@ describe('privacy', () => {
     sim.privateState = await addMember(sim);
     await sim.call('checkIn', MEETUP);
     const { ledger: l } = await sim.call('checkIn', PARTY);
-    expect(new Set([...l.usedPasses].map((s) => Buffer.from(s).toString('hex'))).size).toBe(2);
+    expect(new Set([MEETUP, PARTY].flatMap((e) => [...l.stamps.lookup(e)]).map((s) => Buffer.from(s).toString('hex'))).size).toBe(2);
   });
+});
+
+describe('closing an event', () => {
+  it('keeps the number, drops the stamps, and nobody can come in after or open it again', async () => {
+    const g = await group(2);
+    for (const e of [MEETUP, PARTY]) await g.by(g.bosses[0], 'setEvent', e, true);
+    for (const e of [MEETUP, PARTY]) await g.by(g.people[0]!, 'checkIn', e);
+    await expectRejects(() => g.by(boss(), 'setEvent', MEETUP, false), 'Only an organiser can do this');
+    await g.by(g.bosses[1], 'setEvent', MEETUP, false);
+    const l = g.read();
+    expect([l.checkIns.lookup(MEETUP).read(), l.stamps.member(MEETUP), l.stamps.lookup(PARTY).size()]).toEqual([1n, false, 1n]);
+    for (const p of g.people) await expectRejects(() => g.by(p, 'checkIn', MEETUP), 'This event is closed');
+    await expectRejects(() => g.by(g.bosses[0], 'setEvent', MEETUP, true), 'This event already exists');
+    await expectRejects(() => g.by(g.bosses[0], 'setEvent', MEETUP, false), 'This event is not open');
+    await g.by(g.people[1]!, 'checkIn', PARTY);
+  });
+});
+
+it('the same person at the same event name in two groups leaves two different stamps', async () => {
+  const MEETUP = name('Meetup'), [one, two] = [await group(1), await group(1)];
+  const here = one.people[0]!, there = { ...here, inviteCode: randomSecret() }; // same secret, on purpose
+  await two.by(two.bosses[0], 'invite', inviteOf(there));
+  await two.by(there, 'join');
+  const stamps = [];
+  for (const [g, who] of [[one, here], [two, there]] as const) {
+    await g.by(g.bosses[0], 'setEvent', MEETUP, true);
+    await g.by(who, 'checkIn', MEETUP);
+    stamps.push(Buffer.from([...g.read().stamps.lookup(MEETUP)][0]!).toString('hex'));
+  }
+  expect(one.sim.address).not.toBe(two.sim.address);
+  expect(stamps[0]).not.toBe(stamps[1]);
 });

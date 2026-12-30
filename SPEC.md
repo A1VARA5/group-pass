@@ -8,8 +8,9 @@ People prove they belong to a group and check in to its events, without saying w
 
 | Who | Can | Can't |
 |---|---|---|
-| One organiser | hand out invites, open events and votes, ask for a removal or a replacement | remove or replace anyone alone, see which member checked in or what they voted, end a vote early, join someone without an invite, undo a check in |
-| Two of the three organisers | remove a member, replace the third organiser | see who came or who voted what |
+| One organiser | hand out invites, open and close events, open votes, ask for a removal or a replacement | remove or replace anyone alone, count or open a vote alone, see which member checked in, end a vote early, join someone without an invite, undo a check in |
+| Two of the three organisers | count a vote, remove a member, replace the third organiser. Outside the app: open a single vote, or see the score early | see who came, or whose vote it was from the vote itself |
+| Two of the three key holders | change the contract's rules, replace the third key | do it without everyone seeing it on the chain |
 | Member | join once per invite, check in once per event, vote once per vote | check in twice, vote twice, change a vote, pass one check in off as another |
 | Our server | pay the fee, refuse to pay | change a transaction, see secrets |
 | Anyone | read the public record | tell which member a stamp belongs to |
@@ -24,6 +25,7 @@ People prove they belong to a group and check in to its events, without saying w
 | One stolen organiser link removes people or takes the group | a different organiser has to agree | sim, real chain |
 | Thief asks for something, gets replaced, and their request waits for one more yes | requests of someone who is no longer an organiser don't count | sim |
 | Thief bends a yes to one new organiser into a yes to another | the request names both, who leaves and who comes | sim |
+| Thief waits for months for a second yes | requests run out after a week at most | sim |
 | Thief uses a call they made before they were replaced | the chain checks the list again | real chain |
 | Non member borrows a member's path | `path.leaf == envelope` | sim |
 | Non member makes up a path | `checkRoot` | sim, real chain |
@@ -32,30 +34,44 @@ People prove they belong to a group and check in to its events, without saying w
 | Used invite made again, to hide the first person from `remove` | `invite` checks `seats` | sim |
 | Member's own check in gives them away | nothing in it but the event, the stamp and the list version | sim, `transactions.sim.test.ts` |
 | Voting twice, or with the other answer | one mark per member per vote | sim, real chain |
-| Looking at the score early | answers are sealed, `count` waits for the end | sim, real chain |
+| One organiser looks at the score early, or counts alone | every answer is sealed to pairs of organisers, `helpCount` waits for the end and wants two different ones | sim, real chain |
 | Voting after the end, also with a proof made before it | `blockTimeLt`, decided by the chain | sim, real chain |
-| Changing the answer when counting | the opened answer has to match the seal | sim, real chain |
-| Being counted twice | `count` removes the ballot | sim |
-| Trying both answers against a seal | the salt comes from the member's 32 byte secret | sim |
-| Matching one person's ballots between votes or groups | the vote and the contract are part of every mark | sim |
-| Two check ins at once by one member | `usedPasses`, decided by the chain | sim, real chain |
-| Using our server to pay for other things | `mustBeOurs`: one call, our contract, our nine actions, no tokens, small fee | server, real chain |
+| Saying a wrong total | it has to fit both parts and all the sealed votes added up | sim, real chain |
+| Giving a made up part, or somebody else's | the proof shows it was made with the secret behind that counting key | sim |
+| Picking a counting key that cancels out the others | `getReady` proves you know the secret behind yours | sim |
+| Voting for more than one, like 5 yes votes | the answer is a yes or a no inside the proof, nothing else fits | sim |
+| Sending a vote that isn't sealed | the randomness can't be zero | sim |
+| Checking in to a closed event, also with a proof made before | its stamp list is gone | sim, real chain |
+| Matching one person's votes or check ins between groups | the contract's address is part of every mark and every stamp, the way MIP-0021 asks | sim |
+| Two organisers opening the total of one or two votes, which says who said what | `helpCount` wants at least 3 votes before anybody gives a part | sim |
+| Changing any one value in a finished call | the proof holds the call together, and the chain runs it again to check what was read | sim, `tampered.sim.test.ts`, 1,375 changes |
+| Two check ins at once by one member | `stamps`, decided by the chain | sim, real chain |
+| Using our server to pay for other things | `mustBeOurs`: one call, our contract, our ten actions, no tokens, small fee | server, real chain |
 | Locking up our fee money by repeating calls | `Seen`, five minute fee time limit | server, real chain |
 | Changing someone's call on the way | the member's signature and proof | real chain |
 | A setting sends secrets to somebody else's proof server | `onThisPc` in `src/config.ts`, and the page may only talk to this computer | sim, server |
+| Whoever deployed it, or one key holder, replaces the contract's rules | the deploy hands that power to three keys and any two have to sign (`src/change-keys.ts`). Anyone can read the three on the chain | sim, real chain |
 | Flooding | per visitor and per day limits, a queue of 20, size limit | server |
 | Stealing the invite from server logs | it sits after the `#`, which browsers don't send, and leaves the address bar once saved | site |
 | Injected scripts on the page | strict content security policy, no outside files | server, site |
 
-A script of mine, not in this repo yet, removes each of these rules in turn, then makes them slightly wrong, and fails if no test notices.
+Three things keep that table honest.
+
+`npm run break-rules` removes each rule in turn, then makes them slightly wrong, and fails if no test notices.
+
+`src/test/cheat.sim.test.ts` is a cheater who rewrote their app. It takes every check out of the code on their side, so nothing stops them there, and then asks the real circuit if their proof would hold. An honest call goes through the same way first, because if that one failed too, a refusal would prove nothing.
+
+`src/test/tampered.sim.test.ts` takes one finished call of every kind and changes every value in it, one at a time. The compiled circuit has to refuse the ones the proof covers, and the chain's own replay has to refuse a lie about what was read. Three changes get through, and the test names them: the end date on a second yes, twice, and the total from the organiser who goes first. The contract doesn't use those. This is about changing a call that already exists. Building a new lying one is what the cheater above does.
 
 ## One attacker at a time
 
 - **Someone reading the chain** has every transaction ever made. They learn the lists below and nothing about who came. They can't test guesses, because every secret is 32 random bytes.
 - **A member who rewrites their own app** can lie in every witness. They can throw away their own membership. They can't check in twice, use somebody else's path, or come back after being removed without a new invite. One person with two invites counts as two members: the contract can't know.
-- **One organiser, or a thief with one link** can invite made up people, and open events and votes. Made up people can vote. They can't remove anyone or replace an organiser. The other two can replace them, and after that nothing they asked for or had ready works. The people they invited stay in until two organisers remove them.
-- **Two organisers together** can do everything. They can remove members until one is left. Then a check in is that person. The contract can't stop this, but it shows on the public record. Members have to trust two of the three with who is in, not with who came.
-- **Whoever sets the app up** makes all three secrets at first, so they are all three organisers until the others move to their own secret. The page does that with one button and a yes from two organisers.
+- **One organiser, or a thief with one link** can invite made up people, and open events and votes. Made up people can vote. They can't remove anyone or replace an organiser. The other two can replace them, and after that nothing they asked for or had ready works. The people they invited stay in until two organisers remove them. They can close an event early, and a closed one can't be opened again.
+- **Two organisers together** can do everything. They can remove members until one is left. Then a check in is that person. The contract can't stop this, but it shows on the public record. They can also open a single sealed vote, or the score before the end, with a program of their own. It gives them an answer and a moment, not a name. Members have to trust two of the three with who is in and with their answers, not with who came.
+- **Whoever sets the app up** makes all three organiser secrets and all three change keys. So they are everybody, until the others move to a secret and a key only they know. Votes opened before that can be read by them forever. The page swaps secrets with one button and a yes from two organisers, `npm run change-key` does the same for the keys.
+- **Two key holders together** can replace any rule, so they can do anything, including to old votes that aren't counted yet. It shows on the chain. Give the keys to people who don't answer to each other.
+- **Whoever put the contract online** also chose what it started with. Nobody proves that part. If you join a group you don't trust, compare the contract's keys with the ones you build from this repo, and look at the first state.
 - **Our server** sees an internet address and a finished call. It can refuse to pay. It can't read or change the call. A member who minds the address being seen should use a VPN or pay their own fee.
 - **Whoever gives us the page** could give out a bad one that sends secrets away. Same as for any website. We send it with a strict security policy, but nobody else has checked it.
 - **The indexer** can hide news or show old news. It can't make a false check in count: the chain checks again.
@@ -63,34 +79,46 @@ A script of mine, not in this repo yet, removes each of these rules in turn, the
 ## How a vote works
 
 1. An organiser opens a yes or no question with an end time.
-2. A member sends a sealed answer. Everyone sees that one more person voted, and nothing else.
-3. After the end, each member opens their own ballot within two days. The answer becomes public, the person doesn't.
+2. A member sends a sealed answer. Everyone sees that one more person voted, and nothing else. That's all a member has to do.
+3. After the end, two of the three organisers press a button. The first one gives their part. The second one gives theirs, and the total comes out. The contract checks it against the sealed votes and then deletes them from the current record.
+
+Under that it's ElGamal, a well known way to add up numbers while they're locked. Each answer is a 1 or a 0, locked three times, once for each pair of organisers. The locks add up, so the total can be opened without opening any answer. Each organiser's counting key is made from the secret they already have, so there's nothing new to lose.
+
+Votes go into 16 boxes, and the page picks one at random. With a single box, two people voting in the same second would knock each other out.
 
 ## What still leaks, on purpose
 
-- A vote that nobody comes back to count shows as sealed but not counted. A member who dislikes the score so far can stay away.
-- When a ballot is opened, everyone can see when it was sent. If people know when you voted, they know your answer.
-- Our server sees an internet address and the opened answer together. It could match them. The page says so.
+- The total. If everyone said yes, that gives the answers away. If three people vote and two of them compare notes, they know the third.
+- When each vote was sent, and into which box. Not what it said.
+- Blockchains don't forget. The sealed votes leave the current record after counting, but old blocks keep them. If two of the three secrets leak in ten years, those votes can be opened then.
 - A member can prove to somebody else what they voted, so this does not stop vote buying.
 - Event names, how many members, how many invites are open, how many came and when, and which invite was removed when.
 - Each check in shows which version of the member list it was made against.
-- Which of the three organisers did what, as a code and not a name.
+- Which of the three organisers did what, as a code and not a name. Someone who uses the same organiser secret in two groups has the same code in both: the contract gets its organisers before it has an address, so the address can't be part of it.
 - An organiser can match an invite to the moment someone joined. Not to a check in.
 - With few members, or if someone joins and checks in straight after, people can guess. The page says so.
 - Our server sees internet addresses while it pays. It keeps counts in memory for an hour and saves nothing.
-- Whoever makes the proof sees the member's secret. So: their wallet, or their own computer. Never a hosted proof server.
+- Whoever makes the proof sees the member's secret. So the page only offers their wallet or their own computer, never a hosted proof server. A wallet follows its own settings, though: Lace can also use a remote server. We can't see or change that, so the page tells people to check.
 
 ## Known limits
 
 - A lost browser profile or passphrase is a lost membership. Two organisers remove the old one and one sends a new invite.
 - An organiser needs the invite link to ask for a removal, so they have to keep a copy.
-- A request can't be taken back and doesn't run out. It waits until a second organiser agrees.
+- A request can't be taken back. The page asks for six days, the contract allows a week at most.
+- If two of the three organisers from when a vote was opened never come back, that vote has no result.
+- A vote with fewer than 3 answers stays sealed for good. Its boxes stay on the record too.
+- An organiser who changes their secret twice during one vote can't help count it any more. The other two can.
 - If two organisers lose their secrets, nobody can be removed or replaced any more.
 - Removing someone makes check ins that are on their way fail once. The page makes a new proof by itself.
+- Two votes in the same box at the same moment: one fails, and the page makes a new proof by itself.
+- A late vote never counts, but it does land in a block as a failed call, and our server has paid the fee for it. The limits per visitor and per day are what keep that small.
 - Questions are 32 letters at most. An organiser can pick a very short voting time. It shows.
 - Someone removed after voting still counts.
-- A removed member's seat stays empty, and earlier check ins stay counted. Events can't be closed.
+- A removed member's seat stays empty, and earlier check ins stay counted.
 - The public side is up to 8 seconds behind. An open page asks about 450 times an hour, only while someone looks at it.
 - 65,536 joins at most, ever. Limits are per server process, so run one.
 - A flood from many addresses can use up the daily free limit. Members can then wait or pay their own fee in another client.
+- The server can only pay for as many calls at once as its wallet has DUST coins. After that people read "Very busy, please try again in a minute".
+- If two of the three change keys get lost, nobody can ever repair the contract. If Midnight then changes its proof system, the group has to start again on a new one.
+- There's room for about one more action. A contract has to fit in one block when it goes online, and this one uses 29,358 bytes of the roughly 32,000 one transaction gets.
 - Not audited. Test networks only.

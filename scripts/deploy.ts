@@ -5,9 +5,9 @@
 //
 // The contract defaults to member-pass. Its constructor arguments and initial
 // private state come from contract/deploy-args.ts. The address and tx land in
-// deployments/<network>.json. The private state and the contract's signing
-// key (needed to maintain the contract later) are kept, encrypted, in
-// .mnkit/private-state/<network>: back that directory up for a real network.
+// deployments/<network>.json. The private state is kept, encrypted, in
+// .mnkit/private-state/<network>. The key that can change the rules goes to
+// three holders (src/change-keys.ts), saved in .secrets/ to hand out.
 // Deploying a contract again keeps its old record under `previous`. A record
 // whose deploy block isn't on the network's chain (it was reset, as the local
 // devnet is by `env:down`) is dropped, so contract/deploy-args.ts never sees
@@ -34,6 +34,8 @@ import {
   waitForDust,
   waitForNightThenDust,
 } from '@midnightntwrk/mnkit-wallet';
+import { signatureVerifyingKey } from '@midnightntwrk/midnight-js-protocol/v9';
+import { shareRules } from '../src/change-keys.js';
 import { buildProviders, type MemberPassProviders } from '../src/providers.js';
 import {
   DEPLOY_NETWORKS,
@@ -43,7 +45,7 @@ import {
   type DeployNetwork,
   type DeploymentRecord,
 } from '../src/deployments.js';
-import { deployables } from '../contract/deploy-args.js';
+import { changeKeyFor, deployables } from '../contract/deploy-args.js';
 
 // Required for GraphQL subscriptions in Node.js
 // @ts-expect-error WebSocket global assignment for apollo
@@ -209,6 +211,9 @@ try {
   } as never)) as DeployedContract<any>;
 
   const tx = deployed.deployTxData.public;
+  logger.info(`Handing the rules of ${tx.contractAddress} to three key holders...`);
+  // Before it is recorded, so nothing uses a contract that one key can still change.
+  await shareRules(providers, tx.contractAddress, ([1, 2, 3] as const).map((n) => signatureVerifyingKey(changeKeyFor(network, n))));
   const record: DeploymentRecord = {
     address: tx.contractAddress,
     txId: tx.txId,

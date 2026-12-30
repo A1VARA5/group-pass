@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { Sim } from '@midnightntwrk/mnkit-sim';
 import { Contract, ledger, pureCircuits } from '../../contract/managed/member-pass/contract/index.js';
+import { askUntil } from '../../contract/count.js';
 import { createMemberPassPrivateState, randomSecret, witnesses, type MemberPassPrivateState } from '../../contract/witnesses.js';
 
 const event = (name: string) => new TextEncoder().encode(name.padEnd(32, '\0'));
@@ -68,12 +69,12 @@ describe('what a transaction shows', () => {
       expect(join.shows(pureCircuits.inviteHash(code))).toBe(true);
       people.push({ person, envelope, all });
     }
-    await as(sim, ORGANISER, 'openEvent', EVENTS[0]);
+    await as(sim, ORGANISER, 'setEvent', EVENTS[0], true);
     const steps = new Set<number>();
     for (const { person, all } of people) {
       const tx = await as(sim, person, 'checkIn', EVENTS[0]);
       steps.add(tx.steps);
-      expect(tx.shows(pureCircuits.stampFor(person.secret, EVENTS[0]!))).toBe(true);
+      expect(tx.shows(pureCircuits.stampFor(person.secret, EVENTS[0]!, Uint8Array.from(Buffer.from(sim.address, 'hex'))))).toBe(true);
       for (const [name, value] of Object.entries(all)) expect(tx.shows(value), `${name} in checkIn`).toBe(false);
       for (const p of people) {
         expect(tx.shows(p.envelope), 'a member envelope in checkIn').toBe(false);
@@ -100,7 +101,7 @@ describe('random play', () => {
     const codes = Array.from({ length: 5 }, randomSecret);
     // the last one wants to reuse someone's invite, and everyone has a made up organiser secret to try
     const crowd = [...codes, codes[0]!].map((inviteCode) => createMemberPassPrivateState({ inviteCode, organiserSecret: randomSecret() }));
-    const open = new Set<number>(), seats = new Map<string, number>(), stamps = new Set<string>(), invited = new Set<string>(), asked = new Map<string, MemberPassPrivateState>();
+    const open = new Set<number>(), closed = new Set<number>(), came = new Map<number, number>(), seats = new Map<string, number>(), stamps = new Set<string>(), invited = new Set<string>(), asked = new Map<string, MemberPassPrivateState>();
     const seen = { yes: 0, no: 0 };
 
     for (let move = 0; move < 100; move++) {
@@ -109,12 +110,14 @@ describe('random play', () => {
       const by = boss ? pick([ORGANISER, SECOND]) : crowd[who]!;
       const [call, no, then] = pick([
         [['invite', pureCircuits.inviteHash(crowd[who]!.inviteCode!)], !boss ? 'Only an organiser' : invited.has(code) ? 'already exists' : seats.has(code) ? 'already joined' : '', () => invited.add(code)],
-        [['openEvent', EVENTS[e]], !boss ? 'Only an organiser' : open.has(e) ? 'already exists' : '', () => open.add(e)],
+        [['setEvent', EVENTS[e], true], !boss ? 'Only an organiser' : open.has(e) ? 'already exists' : '', () => open.add(e)],
+        [['setEvent', EVENTS[e], false], !boss ? 'Only an organiser' : !open.has(e) || closed.has(e) ? 'This event is not open' : roll() < 0.7 ? 'skip' : '', () => { closed.add(e); for (const s of [...stamps]) if (s.endsWith(`@${e}`)) stamps.delete(s); }],
         [['join'], invited.has(code) ? '' : 'not valid', () => (invited.delete(code), seats.set(code, who))],
-        [['remove', pureCircuits.inviteHash(crowd[who]!.inviteCode!)], !boss ? 'Only an organiser' : !seats.has(code) ? 'Nobody joined' : asked.get(code) === by ? 'You already asked' : '', () => (asked.has(code) ? (asked.delete(code), seats.delete(code)) : asked.set(code, by))],
-        [['checkIn', EVENTS[e]], !open.has(e) ? 'no such event' : !isMember ? '' : stamps.has(stamp) ? 'already checked in' : '', () => stamps.add(stamp)],
+        [['remove', pureCircuits.inviteHash(crowd[who]!.inviteCode!), askUntil()], !boss ? 'Only an organiser' : !seats.has(code) ? 'Nobody joined' : asked.get(code) === by ? 'You already asked' : '', () => (asked.has(code) ? (asked.delete(code), seats.delete(code)) : asked.set(code, by))],
+        [['checkIn', EVENTS[e]], !open.has(e) ? 'no such event' : closed.has(e) ? 'This event is closed' : !isMember ? '' : stamps.has(stamp) ? 'already checked in' : '', () => { stamps.add(stamp); came.set(e, (came.get(e) ?? 0) + 1); }],
       ] as const) as unknown as [[string, ...unknown[]], string, () => void];
-      const outsider = call[0] === 'checkIn' && open.has(e) && !isMember; // stopped by their own app or the contract
+      if (no === 'skip') continue; // closing too often would end the game early
+      const outsider = call[0] === 'checkIn' && open.has(e) && !closed.has(e) && !isMember; // stopped by their own app or the contract
       const before = everything(sim);
       sim.privateState = call[0] === 'join' || call[0] === 'checkIn' ? crowd[who]! : by;
       const said = await (sim as any).call(...call).then(() => '', (err: Error) => err.message || 'refused');
@@ -130,10 +133,10 @@ describe('random play', () => {
         seen.yes++;
       }
       const l = sim.ledger();
-      expect([l.invites.size(), l.events.size(), l.usedPasses.size(), l.seats.size(), l.removals.size(), l.organisers.size()]).toEqual([invited.size, open.size, stamps.size, seats.size, asked.size, 3].map(BigInt));
+      expect([l.invites.size(), l.events.size(), l.stamps.size(), EVENTS.reduce((n, id) => n + (l.stamps.member(id) ? l.stamps.lookup(id).size() : 0n), 0n), l.seats.size(), l.removals.size(), l.organisers.size()]).toEqual([invited.size, open.size, open.size - closed.size, stamps.size, seats.size, asked.size, 3].map(BigInt));
       for (const [i, p] of crowd.entries())
         expect(l.members.findPathForLeaf(pureCircuits.envelopeFor(p.secret, p.randomness)) !== undefined, `person ${i} is in`).toBe([...seats.values()].includes(i));
-      for (const n of open) expect(l.checkIns.lookup(EVENTS[n]!).read()).toBe(BigInt([...stamps].filter((s) => s.endsWith(`@${n}`)).length));
+      for (const n of open) expect(l.checkIns.lookup(EVENTS[n]!).read()).toBe(BigInt(came.get(n) ?? 0)); // closing keeps the number
     }
     expect(Math.min(seen.yes, seen.no)).toBeGreaterThan(5); // both kinds really happened
   });

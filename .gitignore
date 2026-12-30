@@ -21,3 +21,5 @@ deployments/local.json
 .gates/
 .secrets/
 test-output/
+swap-key-*.json
+.vitest/

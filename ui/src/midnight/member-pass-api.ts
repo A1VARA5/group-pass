@@ -2,10 +2,10 @@
 import { findDeployedContract } from "@midnightntwrk/midnight-js-contracts";
 import { indexerPublicDataProvider } from "@midnightntwrk/midnight-js-indexer-public-data-provider";
 import type { ContractAddress } from "@midnightntwrk/midnight-js-protocol/v9/compact-runtime";
-import { again } from "@/lib/again";
+import { again, REFUSED } from "@/lib/again";
 import { indexerAt, type Settings } from "@/lib/pass";
 import {
-  activeOrganiserSecret, CompiledMemberPassContract, createInitialPrivateState, ledger, PRIVATE_STATE_ID, pureCircuits, randomSecret,
+  activeOrganiserSecret, anyBox, askUntil, CompiledMemberPassContract, createInitialPrivateState, findTotal, ledger, PRIVATE_STATE_ID, pureCircuits, randomSecret, secretBehind,
   type Ledger, type MemberPassPrivateState,
 } from "./contract";
 import { contractStateData, type MemberPassProviders } from "./providers";
@@ -37,6 +37,11 @@ export async function openPass(providers: MemberPassProviders, address: string, 
   const contract = await findDeployedContract(providers, {
     compiledContract: CompiledMemberPassContract, contractAddress: address as ContractAddress, privateStateId: PRIVATE_STATE_ID,
   });
+  const read = async () => {
+    const found = await providers.publicDataProvider.queryContractState(address as ContractAddress);
+    if (!found) throw new Error("The contract is not on the chain");
+    return ledger(contractStateData(found));
+  };
   return {
     get state() { return state; },
     /** Makes a new organiser secret here and gives back its public code. The secret never leaves this browser. */
@@ -52,13 +57,32 @@ export async function openPass(providers: MemberPassProviders, address: string, 
     }),
     join: () => again(() => contract.callTx.join()),
     checkIn: (id: Uint8Array) => again(() => contract.callTx.checkIn(id)),
-    openEvent: (id: Uint8Array) => again(() => contract.callTx.openEvent(id)),
-    openVote: (id: Uint8Array, ends: bigint) => again(() => contract.callTx.openVote(id, ends)),
-    cast: (id: Uint8Array, answer: boolean) => again(() => contract.callTx.cast(id, answer)),
-    count: (id: Uint8Array, answer: boolean) => again(() => contract.callTx.count(id, answer)),
+    openEvent: (id: Uint8Array) => again(() => contract.callTx.setEvent(id, true)),
+    closeEvent: (id: Uint8Array) => again(() => contract.callTx.setEvent(id, false)),
+    getReady: () => again(() => contract.callTx.getReady()),
+    openVote: (id: Uint8Array, ends: bigint, l: Ledger) => again(() => contract.callTx.openVote(id, ends, [...l.organisers])),
+    cast: (id: Uint8Array, answer: boolean) => again(() => contract.callTx.cast(id, answer, anyBox()), 5), // another box every try
+    /** Gives this organiser's part. Says true if that finished the vote. */
+    helpCount: async (id: Uint8Array, seat: number) => {
+      const secret = secretBehind(state, (await read()).votes.lookup(id).keys[seat]!);
+      if (!secret) throw new Error("Only an organiser from when this vote was opened can do this");
+      let total: bigint | undefined;
+      await again(async () => {
+        total = findTotal(await read(), id, seat, secret); // again every try: another organiser could have just gone first
+        await contract.callTx.helpCount(id, BigInt(seat), total ?? 0n);
+      }, 6, 7_000, [REFUSED, "Voting is still open"]); // the chain's clock runs a few seconds behind ours
+      return total !== undefined;
+    },
     invite: (code: Uint8Array) => again(() => contract.callTx.invite(pureCircuits.inviteHash(code))),
-    remove: (invite: Uint8Array) => again(() => contract.callTx.remove(invite)),
-    swapOrganiser: (leaving: Uint8Array, coming: Uint8Array) => again(() => contract.callTx.swapOrganiser(leaving, coming)),
+    /** Both say true if this was the second yes. */
+    remove: async (invite: Uint8Array) => {
+      await again(() => contract.callTx.remove(invite, askUntil()));
+      return !(await read()).seats.member(invite);
+    },
+    swapOrganiser: async (leaving: Uint8Array, coming: Uint8Array) => {
+      await again(() => contract.callTx.swapOrganiser(leaving, coming, askUntil()));
+      return (await read()).organisers.member(coming);
+    },
   };
 }
 export type Pass = Awaited<ReturnType<typeof openPass>>;

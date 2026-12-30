@@ -19,7 +19,7 @@ const withIntent = (over: object) => tx({ intents: new Map([[1, intent(over)]]) 
 
 describe('what gets paid for', () => {
   it('all our calls, also when the name comes as bytes', () => {
-    for (const entryPoint of ['join', 'checkIn', 'invite', 'openEvent', 'remove', 'openVote', 'cast', 'count', 'swapOrganiser', new TextEncoder().encode('join')])
+    for (const entryPoint of ['join', 'checkIn', 'invite', 'setEvent', 'remove', 'openVote', 'cast', 'helpCount', 'swapOrganiser', 'getReady', new TextEncoder().encode('join')])
       expect(check(withIntent({ actions: [call({ entryPoint })] }))).not.toThrow();
   });
 
@@ -147,6 +147,18 @@ describe('the web server', () => {
     expect(r.status).toBe(502);
     expect(await r.text()).not.toMatch(/seed|home/);
     expect((await pay('{"tx":"ab"}')).status).toBe(200);
+  });
+
+  // A fee ties up a DUST coin until the next block. The wallet then says it has too little, in one of these shapes.
+  it('says it is busy when every DUST coin is in use, and does not say how it knows', async () => {
+    const words = 'Insufficient Funds: could not balance dust';
+    for (const why of [new Error(words), { message: '', cause: { _tag: 'Fail', failure: { _tag: 'Wallet.InsufficientFunds', message: words } } }]) {
+      const { pay } = await start({ pay: async () => { throw new Error('The fee could not be added', { cause: why }); } });
+      const r = await pay('{"tx":"ab"}');
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ error: 'Very busy, please try again in a minute' });
+      stop();
+    }
   });
 
   it('pays one at a time', async () => {

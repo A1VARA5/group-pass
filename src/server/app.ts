@@ -11,6 +11,14 @@ const TYPES: Record<string, string> = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.wasm': 'application/wasm',
 };
 const MAX_WAITING = 20;
+const BUSY = 'Very busy, please try again in a minute';
+
+/** Every DUST coin is tied up in a payment that hasn't landed yet, or the wallet really is empty. The log says which wallet error it was. */
+function outOfCoins(error: unknown, deep = 0): boolean {
+  if (!error || typeof error !== 'object' || deep > 8) return false;
+  const { message, cause, failure, defect } = error as Record<string, unknown>;
+  return /insufficient funds/i.test(String(message ?? '')) || [cause, failure, defect].some((e) => outOfCoins(e, deep + 1));
+}
 
 export type AppOptions = {
   logger: Logger;
@@ -78,7 +86,7 @@ export function createApp({ logger, limits, pay, settings, connect, indexer, rea
   let waiting = 0;
   let line: Promise<unknown> = Promise.resolve();
   const inLine = <T>(job: () => Promise<T>): Promise<T> => {
-    if (waiting >= MAX_WAITING) throw new Refused('Very busy, please try again in a minute', 503);
+    if (waiting >= MAX_WAITING) throw new Refused(BUSY, 503);
     waiting++;
     const mine = line.then(job).finally(() => { waiting--; });
     line = mine.catch(() => undefined);
@@ -132,6 +140,7 @@ export function createApp({ logger, limits, pay, settings, connect, indexer, rea
       }
       // The visitor gets a plain sentence, the details stay here.
       logger.error({ err: e }, 'payment failed');
+      if (outOfCoins(e)) return send(res, 503, { error: BUSY });
       send(res, 502, { error: 'The network did not accept this. Nothing was charged to you.' });
     });
   });

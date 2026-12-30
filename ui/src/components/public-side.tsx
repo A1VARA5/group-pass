@@ -39,7 +39,7 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
               return (
                 <li key={e.key}>
                   <h3>{e.name}</h3>
-                  <p>{n === 0 ? "Nobody has checked in yet" : `${n} ${n === 1 ? "member" : "members"} checked in`}</p>
+                  <p>{n === 0 ? (e.open ? "Nobody has checked in yet" : "Closed. Nobody checked in") : `${n} ${n === 1 ? "member" : "members"} checked in${e.open ? "" : ". Closed"}`}</p>
                   {n > 0 && (
                     <div className="stamps">
                       {Array.from({ length: n - first }, (_, i) => <Stamp key={first + i} fresh={old !== null && first + i >= (old.get(e.key) ?? 0)} />)}
@@ -55,8 +55,12 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
                 <li key={v.key}>
                   <h3>{v.question}</h3>
                   {v.phase === "open"
-                    ? <p>{Number(v.sealed)} sealed {v.sealed === 1n ? "vote" : "votes"}. Nobody can open them before {when(v.ends)}.</p>
-                    : <p>Yes {Number(v.yes)}, no {Number(v.no)}. {Number(v.yes + v.no)} of {Number(v.sealed)} counted{v.phase === "done" ? ", and it is final" : ""}.</p>}
+                    ? <p>{Number(v.sealed)} sealed {v.sealed === 1n ? "vote" : "votes"}. Open until {when(v.ends)}.</p>
+                    : v.phase === "few"
+                      ? <p>Voting is over. Fewer than 3 people voted, so it stays sealed. Counting so few would give them away.</p>
+                    : v.phase === "counting"
+                      ? <p>Voting is over. {Number(v.sealed)} sealed {v.sealed === 1n ? "vote" : "votes"}, and {v.helped === undefined ? "none" : "one"} of the 2 organisers needed has helped count.</p>
+                      : <p>Yes {Number(v.yes)}, no {Number(v.sealed - v.yes!)}. The contract checked the total.</p>}
                 </li>
               ))}
             </ul>

@@ -3,7 +3,7 @@
 // Any of the three organisers hands out one-time invites. An invite buys one membership.
 // A member can check in once per event. Everyone sees that a member came,
 // nobody sees which one, not even an organiser.
-// Members can also vote. Votes are sealed until voting ends, and nobody sees who voted for what.
+// Members can also vote. No vote is ever opened. Two organisers together open only the total, and the contract checks it.
 // Two organisers together can remove a member, and every proof made before that stops working.
 // Two together can also replace the third, so one stolen link can't take the group.
 
@@ -14,26 +14,35 @@ import CompactStandardLibrary;
 // ---- Public: everyone can read all of this ----
 
 export struct Swap { leaving: Bytes<32>; coming: Bytes<32>; }
+export struct Request { by: Bytes<32>; until: Uint<64>; }              // who asked, and when it runs out
+export struct Poll { ends: Uint<64>; keys: Vector<3, JubjubPoint>; }   // the three counting keys it was opened with
+export struct Part { seat: Uint<8>; share: JubjubPoint; }               // the first organiser's half of opening a total
+// Sealed votes added up. `lock` is everybody's randomness. without[i] is the hidden total that the two organisers other than i can open.
+export struct Box { lock: JubjubPoint; without: Vector<3, JubjubPoint>; }
 
 export ledger organisers: Set<Bytes<32>>;                // always three, each the hash of one organiser's secret
-export ledger removals: Map<Bytes<32>, Bytes<32>>;       // used invite -> the organiser who asked to remove them
-export ledger swaps: Map<Swap, Bytes<32>>;               // who should replace whom -> the organiser who asked
+export ledger ready: Map<Bytes<32>, JubjubPoint>;        // organiser -> their counting key
+export ledger removals: Map<Bytes<32>, Request>;         // used invite -> who asked to remove them
+export ledger swaps: Map<Swap, Request>;                 // who should replace whom -> who asked
 export ledger invites: Set<Bytes<32>>;                   // hashes of invites nobody has used yet
 export ledger members: HistoricMerkleTree<16, Bytes<32>>; // sealed envelopes, one per member, 65,536 at most
 export ledger seats: Map<Bytes<32>, Bytes<32>>;          // used invite -> the envelope that joined with it
 export ledger events: Set<Bytes<32>>;                    // the names, because a page can't list the map below
 export ledger checkIns: Map<Bytes<32>, Counter>;         // event -> how many members came
-export ledger usedPasses: Set<Bytes<32>>;                // one stamp per member per event
+export ledger stamps: Map<Bytes<32>, Set<Bytes<32>>>;    // open event -> one stamp per member who came. Gone once it closes
 
-export ledger votes: Map<Bytes<32>, Uint<64>>;           // question -> when voting ends, in seconds since 1970
-export ledger ballots: Map<Bytes<32>, Bytes<32>>;        // one mark per member per vote -> their sealed answer
+export ledger votes: Map<Bytes<32>, Poll>;               // question -> its end and its keys
+export ledger voted: Map<Bytes<32>, Set<Bytes<32>>>;     // question -> one mark per member who voted
 export ledger sealedVotes: Map<Bytes<32>, Counter>;      // question -> how many voted
-export ledger yes: Map<Bytes<32>, Counter>;              // question -> counted so far
-export ledger no: Map<Bytes<32>, Counter>;
+export ledger boxes: Map<Bytes<32>, Map<Uint<8>, Box>>;  // question -> 16 boxes, so people who vote at the same moment rarely meet
+export ledger parts: Map<Bytes<32>, Part>;               // question -> what the first organiser gave, until a second one finishes
+export ledger results: Map<Bytes<32>, Uint<64>>;         // question -> how many said yes
 
 // ---- Private: comes from the caller's own computer, and the caller can lie ----
 
 witness organiserSecret(): Bytes<32>;
+witness countingSecret(key: JubjubPoint): Bytes<32>;     // the organiser secret this counting key was made from
+witness voteRandomness(): JubjubScalar;                  // new for every vote, never kept
 witness inviteCode(): Bytes<32>;
 witness memberSecret(): Bytes<32>;
 witness memberRandomness(): Bytes<32>;
@@ -46,38 +55,46 @@ constructor(first: Vector<3, Bytes<32>>) {
   assert(organisers.size() == 3, "It takes three different organisers");
 }
 
-// ---- Fingerprints. Each has its own label so none can stand in for another ----
+// ---- Fingerprints. Each has its own label so none can stand in for another. The labels are written the way MIP-0021 asks ----
 
 export pure circuit organiserKey(secret: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "member-pass:organiser:"), secret]);
+  return persistentHash<[Bytes<24>, Bytes<32>]>(["group-pass:organiser[v1]", secret]);
 }
 
 export pure circuit inviteHash(code: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<2, Bytes<32>>>([pad(32, "member-pass:invite:"), code]);
+  return persistentHash<[Bytes<21>, Bytes<32>]>(["group-pass:invite[v1]", code]);
 }
 
 export pure circuit envelopeFor(secret: Bytes<32>, randomness: Bytes<32>): Bytes<32> {
-  return persistentCommit<Vector<2, Bytes<32>>>([pad(32, "member-pass:member:"), secret], randomness);
+  return persistentCommit<[Bytes<21>, Bytes<32>]>(["group-pass:member[v1]", secret], randomness);
 }
 
-// The event is part of the stamp, so stamps from two events can't be matched up.
-export pure circuit stampFor(secret: Bytes<32>, eventId: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<3, Bytes<32>>>([pad(32, "member-pass:check-in:"), eventId, secret]);
+// The event and the group are part of the stamp, so nothing can be matched up between events, or between groups that use the same names.
+export pure circuit stampFor(secret: Bytes<32>, eventId: Bytes<32>, group: Bytes<32>): Bytes<32> {
+  return persistentHash<[Bytes<23>, Bytes<32>, Bytes<32>, Bytes<32>]>(["group-pass:check-in[v1]", eventId, group, secret]);
 }
 
-// The mark and the salt belong to one vote in one contract, so nothing can be matched up between votes or groups.
+// The mark belongs to one vote in one contract, so nothing can be matched up between votes or groups.
 export pure circuit ballotFor(secret: Bytes<32>, voteId: Bytes<32>, group: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<4, Bytes<32>>>([pad(32, "member-pass:ballot:"), voteId, group, secret]);
+  return persistentHash<[Bytes<21>, Bytes<32>, Bytes<32>, Bytes<32>]>(["group-pass:ballot[v1]", voteId, group, secret]);
 }
 
-// Worked out from the member's secret, so there is nothing extra to keep safe until the counting.
-export pure circuit saltFor(secret: Bytes<32>, voteId: Bytes<32>, group: Bytes<32>): Bytes<32> {
-  return persistentHash<Vector<4, Bytes<32>>>([pad(32, "member-pass:ballot-salt:"), voteId, group, secret]);
+// Made from the organiser's secret, so there is nothing extra to keep safe.
+pure circuit scalarOf(secret: Bytes<32>): JubjubScalar {
+  return persistentHash<[Bytes<23>, Bytes<32>]>(["group-pass:counting[v1]", secret]) as JubjubScalar;
 }
 
-// There are only two answers, so without the salt anyone could try both.
-export pure circuit sealFor(answer: Boolean, salt: Bytes<32>): Bytes<32> {
-  return persistentCommit<Boolean>(answer, salt);
+export pure circuit countingKey(secret: Bytes<32>): JubjubPoint {
+  return ecMulGenerator(scalarOf(secret));
+}
+
+// One organiser's part of opening a total.
+export pure circuit partOf(secret: Bytes<32>, lock: JubjubPoint): JubjubPoint {
+  return ecMul(lock, scalarOf(secret));
+}
+
+pure circuit nothing(): JubjubPoint {
+  return ecMulGenerator(0 as JubjubScalar);
 }
 
 // Shows which of the three it was. Two different ones have to agree, so everyone has to be able to tell them apart.
@@ -85,6 +102,17 @@ circuit anOrganiser(): Bytes<32> {
   const key = disclose(organiserKey(organiserSecret()));
   assert(organisers.member(key), "Only an organiser can do this");
   return key;
+}
+
+// A request nobody agreed to in time is over. So is one from an organiser who was replaced since then.
+circuit stillWaiting(request: Request): Boolean {
+  return organisers.member(request.by) && blockTimeLt(request.until);
+}
+
+circuit ask(by: Bytes<32>, until: Uint<64>): Request {
+  assert(blockTimeLt(until), "That request is already over");
+  assert(blockTimeGte((until - 604800) as Uint<64>), "A request can wait for a week at most");
+  return Request { by, until };
 }
 
 // The path comes from the caller, so it is checked twice: it has to start at this envelope and end at our tree.
@@ -106,11 +134,19 @@ export circuit invite(hash: Bytes<32>): [] {
   invites.insert(disclose(hash));
 }
 
-export circuit openEvent(eventId: Bytes<32>): [] {
+// Opens an event, or closes it for good. The number of people stays. The stamps go, so the public record doesn't grow forever.
+export circuit setEvent(eventId: Bytes<32>, open: Boolean): [] {
   anOrganiser();
-  assert(!checkIns.member(disclose(eventId)), "This event already exists");
-  events.insert(disclose(eventId));
-  checkIns.insertDefault(disclose(eventId));
+  const id = disclose(eventId);
+  if (disclose(open)) {
+    assert(!checkIns.member(id), "This event already exists");
+    events.insert(id);
+    checkIns.insertDefault(id);
+    stamps.insertDefault(id);
+  } else {
+    assert(stamps.member(id), "This event is not open");
+    stamps.remove(id);
+  }
 }
 
 export circuit join(): [] {
@@ -120,20 +156,20 @@ export circuit join(): [] {
   // The envelope is sealed, so showing it here gives nothing away. checkIn never shows it.
   const envelope = disclose(envelopeFor(memberSecret(), memberRandomness()));
   members.insert(envelope);
+  // checked: an invite is a new random code every time, so the same one never turns up in two groups
   seats.insert(used, envelope);
 }
 
 // The first organiser asks, a different one agrees by calling it too.
-export circuit remove(hash: Bytes<32>): [] {
+export circuit remove(hash: Bytes<32>, until: Uint<64>): [] {
   const who = anOrganiser();
   const used = disclose(hash);
   assert(seats.member(used), "Nobody joined with this invite");
-  // Someone who asked and was replaced since then doesn't count any more.
-  if (!removals.member(used) || !organisers.member(removals.lookup(used))) {
-    removals.insert(used, who);
+  if (!removals.member(used) || !stillWaiting(removals.lookup(used))) {
+    removals.insert(used, ask(who, disclose(until)));
     return;
   }
-  assert(removals.lookup(used) != who, "You already asked. Another organiser has to agree");
+  assert(removals.lookup(used).by != who, "You already asked. Another organiser has to agree");
   removals.remove(used);
 
   const path = pathOf(seats.lookup(used));
@@ -148,79 +184,133 @@ export circuit remove(hash: Bytes<32>): [] {
 }
 
 // Same as remove: one asks, a different one agrees. Works for a stolen secret and for someone who steps down.
-export circuit swapOrganiser(leaving: Bytes<32>, coming: Bytes<32>): [] {
+export circuit swapOrganiser(leaving: Bytes<32>, coming: Bytes<32>, until: Uint<64>): [] {
   const who = anOrganiser();
   const swap = disclose(Swap { leaving, coming });
   assert(organisers.member(swap.leaving), "That is not an organiser");
   assert(!organisers.member(swap.coming), "They are already an organiser");
-  if (!swaps.member(swap) || !organisers.member(swaps.lookup(swap))) {
-    swaps.insert(swap, who);
+  if (!swaps.member(swap) || !stillWaiting(swaps.lookup(swap))) {
+    swaps.insert(swap, ask(who, disclose(until)));
     return;
   }
-  assert(swaps.lookup(swap) != who, "You already asked. Another organiser has to agree");
+  assert(swaps.lookup(swap).by != who, "You already asked. Another organiser has to agree");
   swaps.remove(swap);
   organisers.remove(swap.leaving);
+  ready.remove(swap.leaving);
   organisers.insert(swap.coming);
 }
 
 export circuit checkIn(eventId: Bytes<32>): [] {
   assert(checkIns.member(disclose(eventId)), "There is no such event");
+  assert(stamps.member(disclose(eventId)), "This event is closed");
 
   const secret = memberSecret();
   pathOf(envelopeFor(secret, memberRandomness()));
 
-  const stamp = disclose(stampFor(secret, eventId));
-  assert(!usedPasses.member(stamp), "You already checked in to this event");
-  usedPasses.insert(stamp);
+  const stamp = disclose(stampFor(secret, eventId, kernel.self().bytes));
+  assert(!stamps.lookup(disclose(eventId)).member(stamp), "You already checked in to this event");
+  stamps.lookup(disclose(eventId)).insert(stamp);
   checkIns.lookup(disclose(eventId)).increment(1);
 }
 
-export circuit openVote(voteId: Bytes<32>, ends: Uint<64>): [] {
+// Each organiser does this once. It also proves they know the secret behind the key.
+// Without that proof the last one could pick a key that cancels out somebody else's.
+export circuit getReady(): [] {
+  const who = anOrganiser();
+  const key = disclose(countingKey(organiserSecret()));
+  ready.insert(who, key);
+}
+
+// The keys are written into the vote, so replacing an organiser later doesn't touch it.
+export circuit openVote(voteId: Bytes<32>, ends: Uint<64>, counters: Vector<3, Bytes<32>>): [] {
   anOrganiser();
   const id = disclose(voteId);
   const end = disclose(ends);
+  const who = disclose(counters);
   assert(!votes.member(id), "This vote already exists");
   assert(blockTimeLt(end), "That end is in the past");
   assert(end < 1000000000000, "That end is too far away");
-  votes.insert(id, end);
+  assert(who[0] != who[1] && who[1] != who[2] && who[0] != who[2], "It takes three different organisers");
+  for (const counter of who) {
+    assert(ready.member(counter), "All three organisers have to get ready to count first");
+  }
+  votes.insert(id, Poll { ends: end, keys: [ready.lookup(who[0]), ready.lookup(who[1]), ready.lookup(who[2])] });
+  voted.insertDefault(id);
   sealedVotes.insertDefault(id);
-  yes.insertDefault(id);
-  no.insertDefault(id);
+  boxes.insertDefault(id);
+  const zero = nothing();
+  for (const i of 0..16) {
+    boxes.lookup(id).insert(i, Box { lock: zero, without: [zero, zero, zero] });
+  }
 }
 
-export circuit cast(voteId: Bytes<32>, answer: Boolean): [] {
+export circuit cast(voteId: Bytes<32>, answer: Boolean, box: Uint<8>): [] {
   const id = disclose(voteId);
+  const at = disclose(box);
   assert(votes.member(id), "There is no such vote");
-  assert(blockTimeLt(votes.lookup(id)), "Voting is over");
+  const poll = votes.lookup(id);
+  assert(blockTimeLt(poll.ends), "Voting is over");
+  assert(at < 16, "There are 16 boxes");
 
   const secret = memberSecret();
   pathOf(envelopeFor(secret, memberRandomness()));
 
-  const group = kernel.self().bytes;
-  const mark = disclose(ballotFor(secret, id, group));
-  assert(!ballots.member(mark), "You already voted");
-  ballots.insert(mark, sealFor(answer, saltFor(secret, id, group)));
+  const mark = disclose(ballotFor(secret, id, kernel.self().bytes));
+  assert(!voted.lookup(id).member(mark), "You already voted");
+  voted.lookup(id).insert(mark);
   sealedVotes.lookup(id).increment(1);
+
+  // ElGamal, sealed once for every pair of organisers. A yes adds one, a no adds nothing.
+  const r = voteRandomness();
+  assert(disclose(r != 0 as JubjubScalar), "This vote would not be sealed");
+  const vote = ecMulGenerator((answer ? 1 : 0) as JubjubScalar);
+  const seal = map((key: JubjubPoint): JubjubPoint => ecMul(key, r), poll.keys);
+  const old = boxes.lookup(id).lookup(at);
+  boxes.lookup(id).insert(at, Box {
+    lock: ecAdd(old.lock, disclose(ecMulGenerator(r))),
+    without: [ecAdd(old.without[0], disclose(ecAdd(vote, ecAdd(seal[1], seal[2])))),
+              ecAdd(old.without[1], disclose(ecAdd(vote, ecAdd(seal[0], seal[2])))),
+              ecAdd(old.without[2], disclose(ecAdd(vote, ecAdd(seal[0], seal[1]))))]
+  });
 }
 
-// Members come back once voting has ended and open their own ballot. They have two days.
-// It works for a removed member too: they were in when they voted.
-export circuit count(voteId: Bytes<32>, answer: Boolean): [] {
+// After the end, two organisers from the day the vote was opened each give their part. The proof says it is the right one.
+// The second one also says the total. A wrong number doesn't fit the two parts, so it is refused. The first one's number is ignored.
+export circuit helpCount(voteId: Bytes<32>, seat: Uint<8>, yes: Uint<64>): [] {
   const id = disclose(voteId);
+  const at = disclose(seat);
   assert(votes.member(id), "There is no such vote");
-  const end = votes.lookup(id);
-  assert(blockTimeGte(end), "Voting is still open");
-  assert(blockTimeLt((end + 172800) as Uint<64>), "Counting is over");
+  const poll = votes.lookup(id);
+  assert(blockTimeGte(poll.ends), "Voting is still open");
+  assert(!results.member(id), "This vote is already counted");
+  assert(at < 3, "There are three organisers");
+  // With one or two votes the total says who said what. Checked before anybody gives a part, because a part is public for good.
+  assert(sealedVotes.lookup(id).read() >= 3, "Too few people voted, counting would give them away");
 
-  const secret = memberSecret();
-  const group = kernel.self().bytes;
-  const mark = disclose(ballotFor(secret, id, group));
-  assert(ballots.member(mark), "There is no vote of yours to count");
-  assert(ballots.lookup(mark) == disclose(sealFor(answer, saltFor(secret, id, group))), "That is not what you voted");
-  ballots.remove(mark);
-  if (disclose(answer)) {
-    yes.lookup(id).increment(1);
-  } else {
-    no.lookup(id).increment(1);
+  const key = at == 0 ? poll.keys[0] : at == 1 ? poll.keys[1] : poll.keys[2];
+  const secret = countingSecret(key);
+  assert(disclose(countingKey(secret) == key), "Only an organiser from when this vote was opened can do this");
+  const lock = fold((sum: JubjubPoint, i: Uint<8>): JubjubPoint => ecAdd(sum, boxes.lookup(id).lookup(i).lock),
+                    nothing(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  const share = disclose(partOf(secret, lock));
+  if (!parts.member(id)) {
+    parts.insert(id, Part { seat: at, share: share });
+    return;
   }
+
+  const first = parts.lookup(id);
+  assert(first.seat != at, "You already helped. Another organiser has to do it too");
+  const hidden = fold((sum: JubjubPoint, i: Uint<8>): JubjubPoint => {
+    const box = boxes.lookup(id).lookup(i);
+    // The pair without the third organiser: seats 0, 1 and 2 add up to 3.
+    const both = first.seat + at;
+    return ecAdd(sum, both == 3 ? box.without[0] : both == 2 ? box.without[1] : box.without[2]);
+  }, nothing(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+  const total = disclose(yes);
+  assert(hidden == ecAdd(ecAdd(first.share, share), ecMulGenerator(total as JubjubScalar)), "That is not the total");
+  results.insert(id, total);
+  // Counted, so the sealed votes can go.
+  voted.remove(id);
+  boxes.remove(id);
+  parts.remove(id);
 }
