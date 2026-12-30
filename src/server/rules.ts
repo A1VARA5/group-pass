@@ -4,8 +4,8 @@ import type { ContractAction, LedgerParameters, Proofish, Bindingish, Signaturis
 export const CIRCUITS = ['invite', 'setEvent', 'join', 'checkIn', 'remove', 'openVote', 'cast', 'helpCount', 'swapOrganiser', 'getReady'] as const;
 export const MAX_TX_BYTES = 64 * 1024;
 
-/** About 30 times what a vote costs. */
-export const MAX_FEE = 5n * 10n ** 16n;
+/** 10 DUST. Our calls cost 1.7 to 2.1 (30 December 2026), and the price moves a little with every block. */
+export const MAX_FEE = 10n ** 16n;
 export const LONGEST_MS = 2 * 3_600_000;
 
 export class Refused extends Error {
@@ -28,7 +28,10 @@ export function mustBeOurs(tx: Tx, { contractAddress, maxFee, params, now = new 
     throw new Refused('Calls that move tokens are not paid for');
   if (intent!.ttl <= now) throw new Refused('This took too long, please try again');
   if (intent!.ttl.getTime() > now.getTime() + LONGEST_MS) throw new Refused('This call stays valid for too long');
-  if (tx.fees(params) > maxFee) throw new Refused('This call costs too much');
+  let fee: bigint;
+  // `true` also asks whether the network can check it fast enough for its size. It throws when not, and then nothing is paid yet.
+  try { fee = tx.fees(params, true); } catch (e) { throw new Refused(`The network would not take this call: ${String(e).slice(0, 120)}`); }
+  if (fee > maxFee) throw new Refused('This call costs too much');
 }
 
 /**

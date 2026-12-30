@@ -19,6 +19,7 @@ import { buildProviders } from '../providers.js';
 import { createApp } from '../server/app.js';
 import { createPayer } from '../server/payer.js';
 import { Limits, MAX_FEE } from '../server/rules.js';
+import { tryOut } from '../server/tryout.js';
 
 // @ts-expect-error the indexer client looks for a browser WebSocket
 globalThis.WebSocket = WebSocket;
@@ -94,7 +95,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     }) as DeployedContract<Contract>;
     const contractAddress = d.deployTxData.public.contractAddress as string;
     server = createApp({
-      logger, siteDir: SITE, limits: new Limits(1000, 1000), pay: createPayer(payer, contractAddress, MAX_FEE),
+      logger, siteDir: SITE, limits: new Limits(1000, 1000), pay: createPayer(payer, contractAddress, MAX_FEE, tryOut(config, contractAddress)),
       settings: { networkId: config.networkId, contractAddress }, indexer: { http: config.indexer, ws: config.indexerWS }, reads: new Limits(100_000, 100_000),
       connect: ['http://127.0.0.1:6300'],
     });

@@ -53,6 +53,7 @@ People prove they belong to a group and check in to its events, without saying w
 | Changing any one value in a finished call | the proof holds the call together, and the chain runs it again to check what was read | sim, `tampered.sim.test.ts`, 1,644 changes |
 | Two check ins at once by one member | `stamps`, decided by the chain | sim, real chain |
 | Using our server to pay for other things | `mustBeOurs`: one call, our contract, our ten actions, no tokens, small fee | server, real chain |
+| Making our server pay for calls that fail | `tryout.ts` applies the call to a copy of the chain, right before the fee | server, real chain |
 | Locking up our fee money by repeating calls | `Seen`, five minute fee time limit | server, real chain |
 | Changing someone's call on the way | the member's signature and proof | real chain |
 | A setting sends secrets to somebody else's proof server | `onThisPc` in `src/config.ts`, and the page may only talk to this computer | sim, server |
@@ -119,7 +120,7 @@ Votes go into 16 boxes, and the page picks one at random. With a single box, two
 - If two organisers lose their secrets, nobody can be removed or replaced any more.
 - Removing someone makes check ins that are on their way fail once. The page makes a new proof by itself.
 - Two votes in the same box at the same moment: one fails, and the page makes a new proof by itself.
-- A late vote never counts, but it does land in a block as a failed call, and our server has paid the fee for it. A call with a lie in it can probably do the same, even from somebody without an invite. The limits per visitor and per day are what keep that small.
+- A late vote never counts. Inside a block it would fail and still cost the whole fee, so our server tries every call on its own copy of the chain first and pays nothing when it would fail. If the chain changes in the few seconds after that look, for example two votes in one box at the same moment, we can still pay for a failed call. The limits per visitor and per day are what keep that small.
 - Questions are 32 letters at most. An organiser can pick a very short voting time. It shows.
 - Someone removed after voting still counts. If they get a new invite during the same vote, they can vote again with the new membership.
 - A removed member's seat stays empty, and earlier check ins stay counted.

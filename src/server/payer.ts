@@ -22,6 +22,9 @@ export async function finish(w: MidnightWalletProvider, recipe: Parameters<Walle
   return result.right;
 }
 
+/** Why this call would fail on the chain right now, or undefined when it would work. */
+export type WhyNot = (tx: Uint8Array) => Promise<string | undefined>;
+
 class NeverSent extends Error {}
 /** Sent, and then no clear answer. It can still land, so nobody may be told that it failed. */
 export class MayHaveLanded extends Error {}
@@ -57,14 +60,18 @@ async function addFee(wallet: MidnightWalletProvider, tx: FinalizedTransaction):
   } catch (cause) { throw new NeverSent('The fee could not be added', { cause }); }
 }
 
-export const createPayer = (wallet: MidnightWalletProvider, contractAddress: string, maxFee: bigint, seen = new Seen(), times = TIMES) => {
+export const createPayer = (wallet: MidnightWalletProvider, contractAddress: string, maxFee: bigint, whyNot: WhyNot, seen = new Seen(), times = TIMES) => {
   // Fees are added one at a time, because two at once could pick the same DUST coin. Landing takes a few blocks and
   // happens side by side. A coin comes back when its payment has landed, so with none left the whole line waits.
   let line: Promise<unknown> = Promise.resolve();
-  const feeInTurn = (tx: FinalizedTransaction): Promise<FinalizedTransaction> => {
+  const feeInTurn = (tx: FinalizedTransaction, bytes: Uint8Array): Promise<FinalizedTransaction> => {
     const until = Date.now() + times.coin; // from when they joined the line, so an empty wallet tells everyone at the same time
     const mine = line.then(async () => {
       for (;;) {
+        // Looked at in its turn, not when it came in. A call that fails inside a block costs us the whole fee.
+        const why = await inTime(whyNot(bytes), times.fee, () => new NeverSent('Looking at the chain took too long'));
+        // The same words as when the network says no, so the page makes a new proof and tries again.
+        if (why !== undefined) throw new Refused('The network did not accept this. Nothing was charged to you.', 409);
         let late = false;
         const job = addFee(wallet, tx);
         job.then((paid) => (late ? giveBack(wallet, paid) : undefined)).catch(() => undefined); // the coin expires by itself if this fails
@@ -87,7 +94,7 @@ export const createPayer = (wallet: MidnightWalletProvider, contractAddress: str
     const id = tx.identifiers().join();
     seen.add(id);
     let paid: FinalizedTransaction;
-    try { paid = await feeInTurn(tx); } catch (e) { seen.forget(id); throw e; }
+    try { paid = await feeInTurn(tx, bytes); } catch (e) { seen.forget(id); throw e; }
     try {
       return await inTime(wallet.submitTx(paid), times.land, () => new MayHaveLanded('The network gave no answer'));
     } catch (e) {

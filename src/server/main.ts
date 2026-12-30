@@ -9,6 +9,7 @@ import { readDeployments } from '../deployments.js';
 import { createApp } from './app.js';
 import { createPayer } from './payer.js';
 import { Limits, MAX_FEE } from './rules.js';
+import { tryOut } from './tryout.js';
 
 // @ts-expect-error the indexer client looks for a browser WebSocket
 globalThis.WebSocket = WebSocket;
@@ -38,7 +39,7 @@ const port = number('PORT', 8080);
 const host = process.env['HOST'] ?? '127.0.0.1';
 const server = createApp({
   logger, siteDir,
-  pay: createPayer(wallet, contractAddress, MAX_FEE),
+  pay: createPayer(wallet, contractAddress, MAX_FEE, tryOut(config, contractAddress)),
   // Everybody on the same Wi-Fi counts as one visitor, and an event is a room full of people on the same Wi-Fi.
   limits: new Limits(number('PER_VISITOR_PER_HOUR', 100), number('PER_DAY', 500)),
   behindProxy: process.env['BEHIND_PROXY'] === 'true',

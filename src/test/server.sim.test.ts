@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LOST } from '../../ui/src/lib/again.js';
 import { createPayer, MayHaveLanded } from '../server/payer.js';
 import { createApp, type AppOptions } from '../server/app.js';
-import { Limits, LONGEST_MS, mustBeOurs, Refused, Seen, visitor } from '../server/rules.js';
+import { Limits, LONGEST_MS, MAX_FEE, mustBeOurs, Refused, Seen, visitor } from '../server/rules.js';
 
 const OURS = 'aa'.repeat(32);
 const now = new Date('2026-12-29T12:00:00Z');
@@ -47,7 +47,15 @@ describe('what gets paid for', () => {
     ['an expired call', withIntent({ ttl: now })],
     ['a call that never expires', withIntent({ ttl: new Date(now.getTime() + LONGEST_MS + 1) })],
     ['a call that costs too much', tx({ fees: () => 11n })],
+    // The real ledger only looks at the checking time when it is asked to, and then it throws.
+    ['a call the network takes too long to check', tx({ fees: (_: unknown, strict?: boolean) => { if (strict) throw new Error('exceeded limit of time to dismiss'); return 5n; } })],
   ])('not %s', (_name, bad) => expect(check(bad)).toThrow(Refused));
+});
+
+it('one call can never cost us more than a few real ones do', () => {
+  // Measured on 30 December 2026: our ten calls cost 1.7 to 2.1 DUST. One DUST is 10^15.
+  expect(MAX_FEE).toBeGreaterThanOrEqual(5n * 10n ** 15n);
+  expect(MAX_FEE).toBeLessThanOrEqual(10n * 10n ** 15n);
 });
 
 describe('limits', () => {
@@ -94,7 +102,7 @@ describe('limits', () => {
 describe('the fee wallet', () => {
   it('is never touched by junk', async () => {
     const wallet = new Proxy({}, { get: () => { throw new Error('the wallet was touched'); } });
-    const pay = createPayer(wallet as never, OURS, 1n);
+    const pay = createPayer(wallet as never, OURS, 1n, async () => undefined);
     for (const junk of [new Uint8Array(), new Uint8Array(500), new TextEncoder().encode('midnight:transaction[v9]')])
       await expect(pay(junk)).rejects.toThrow(new Refused('Not a transaction'));
   });

@@ -21,7 +21,8 @@ import { sendChange, shareRules, sign, submit, swapHolder, whoCanChange } from '
 import { buildProviders, ledgerState, type MemberPassProviders } from '../providers.js';
 import { createApp } from '../server/app.js';
 import { createPayer } from '../server/payer.js';
-import { Limits, MAX_FEE } from '../server/rules.js';
+import { CIRCUITS, Limits, MAX_FEE } from '../server/rules.js';
+import { tryOut } from '../server/tryout.js';
 
 // @ts-expect-error the indexer client looks for a browser WebSocket
 globalThis.WebSocket = WebSocket;
@@ -71,6 +72,8 @@ describe(`Member pass (${network})`, () => {
     return d.deployTxData.public.contractAddress as string;
   };
 
+  const costs = new Map<string, bigint>(), turnedDown: string[] = [];
+
   beforeAll(async () => {
     payer = await startWallet(logger, env, { network, ...(network === 'local' ? { role: 'CHARLIE' } : {}), faucet: config.faucet, syncTimeoutMs: 600_000 });
     member = await MidnightWalletProvider.build(logger, env, { kind: 'seed', value: randomBytes(32).toString('hex') });
@@ -81,8 +84,15 @@ describe(`Member pass (${network})`, () => {
     otherAddress = await deploy();
     oldKey = await rich.privateStateProvider.getSigningKey(address as never) as SigningKey;
     await shareRules(rich, address, changeKeys.map(signatureVerifyingKey)); // the other one stays the way Midnight.js leaves it
+    const look = tryOut(config, address);
+    const pay = createPayer(payer, address, MAX_FEE, async (tx) => { const why = await look(tx); if (why) turnedDown.push(why); return why; });
+    const note = (bytes: Uint8Array) => {
+      const tx = Transaction.deserialize('signature', 'proof', 'binding', bytes), [call] = [...tx.intents!.values()][0]!.actions;
+      const name = String((call as { entryPoint: string | Uint8Array }).entryPoint), fee = tx.fees(LedgerParameters.initialParameters());
+      if (fee > (costs.get(name) ?? 0n)) costs.set(name, fee);
+    };
     server = createApp({
-      logger, limits: new Limits(1000, 1000), pay: createPayer(payer, address, MAX_FEE), connect: [],
+      logger, limits: new Limits(1000, 1000), pay: (tx) => { note(tx); return pay(tx); }, connect: [],
       settings: { networkId: config.networkId, contractAddress: address }, indexer: { http: config.indexer, ws: config.indexerWS }, reads: new Limits(1000, 1000),
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -108,7 +118,7 @@ describe(`Member pass (${network})`, () => {
     const [first, second] = [await prepare('member', 'checkIn', [MEETUP]), await prepare('member', 'checkIn', [MEETUP])];
     const fee = Transaction.deserialize('signature', 'proof', 'binding', first).fees(LedgerParameters.initialParameters());
     console.log('one check in:', first.length, 'bytes, fee', fee);
-    expect(fee * 10n).toBeLessThan(MAX_FEE); // room to spare, but not a blank cheque
+    expect(fee * 3n).toBeLessThan(MAX_FEE); // room to spare, but not a blank cheque
     await askToPay(url, first);
     await expect.poll(async () => (await read()).checkIns.lookup(MEETUP).read(), { timeout: 60_000, interval: 1000 }).toBe(1n);
     const before = await dust(payer);
@@ -189,9 +199,13 @@ describe(`Member pass (${network})`, () => {
     at('everyone voted');
     const late = await prepare('hana', 'cast', [PIZZA, false, 3n]); // a good vote, sent too late
     await new Promise((r) => setTimeout(r, Math.max(0, Number(ends) * 1000 - Date.now()) + 15_000));
-    // It lands in a block and fails there, so our server can have paid for it. What matters is that it doesn't count.
-    await askToPay(url, late).catch(() => undefined);
+    // On the chain it would land in a block, fail there, and cost us the fee. So our server tries it first and doesn't pay.
+    const money = await dust(payer), before = turnedDown.length;
+    expect(await reason(askToPay(url, late))).toContain('did not accept');
+    expect(turnedDown.length).toBe(before + 1); // it was us who said no, before paying
+    console.log('the late vote:', turnedDown.at(-1));
     await new Promise((r) => setTimeout(r, 13_000));
+    expect(await dust(payer)).toBeGreaterThanOrEqual(money);
     expect([await sealed(), (await read()).voted.lookup(PIZZA).size()]).toEqual([3n, 3n]);
     at('voting is over');
     await call('third', 'helpCount', PIZZA, 2n, 0n);
@@ -249,6 +263,12 @@ describe(`Member pass (${network})`, () => {
     expect(await reason(call('thief', 'invite', randomSecret(), askUntil()))).toContain('Only an organiser can do this');
     await call('fresh', 'invite', randomSecret(), askUntil());
     expect((await read()).organisers.size()).toBe(3n);
+  });
+
+  it('the fee limit is a few times the dearest real call, not a blank cheque', () => {
+    console.log('what our calls cost:', Object.fromEntries(costs));
+    const dearest = [...costs.values()].reduce((a, b) => (a > b ? a : b));
+    expect([costs.size, dearest * 3n < MAX_FEE]).toEqual([CIRCUITS.length, true]);
   });
 
   it('the contract refuses on a real network too', async () => {

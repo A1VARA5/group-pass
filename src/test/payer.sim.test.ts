@@ -6,6 +6,7 @@ import { SubmissionError } from '@midnightntwrk/wallet-sdk/capabilities/submissi
 import { WalletFacade } from '@midnightntwrk/wallet-sdk/facade';
 import * as Rx from 'rxjs';
 import { expect, it, vi } from 'vitest';
+import { REFUSED } from '../../ui/src/lib/again.js';
 import { createPayer, MayHaveLanded } from '../server/payer.js';
 
 // An empty call is enough here. What we agree to pay for is tested in server.sim.test.ts.
@@ -20,7 +21,7 @@ const make = (ms: number): any => (Transaction as any).fromPartsRandomized('unde
 const finished = async () => (await make(3_600_000).prove(noProofs, model)).bind().serialize() as Uint8Array;
 
 /** `coins`: how many payments can be on their way at once. `land`: what the network does with one. */
-async function network({ coins = 99, land, refuse, stuck = false, prove = async () => {}, times = {} }: { coins?: number; land?: () => Promise<void>; refuse?: () => unknown; stuck?: boolean; prove?: () => Promise<void>; times?: object } = {}) {
+async function network({ coins = 99, land, refuse, stuck = false, prove = async () => {}, whyNot = async () => undefined, times = {} }: { coins?: number; land?: () => Promise<void>; refuse?: () => unknown; stuck?: boolean; prove?: () => Promise<void>; whyNot?: () => Promise<string | undefined>; times?: object } = {}) {
   const held = new Set<string>();
   const free = async (tx: any) => {
     const ids: string[] = lib.WalletTransaction.unwrapWithin(tx, lib.ProtocolVersion.epochOf(v, v)).right.identifiers();
@@ -55,7 +56,7 @@ async function network({ coins = 99, land, refuse, stuck = false, prove = async 
     },
     submitTx: (t: unknown) => facade.submitTransaction(lib.WalletTransaction.adopt('Finalized', t, v)),
   };
-  return { pay: createPayer(wallet as never, 'x', 1n, undefined, { block: 1, coin: 60, fee: 1000, land: 1000, ...times }), held };
+  return { pay: createPayer(wallet as never, 'x', 1n, whyNot, undefined, { block: 1, coin: 60, fee: 1000, land: 1000, ...times }), held };
 }
 
 it('sending one refused call again and again never holds our fee money', async () => {
@@ -112,4 +113,39 @@ it('keeps the first reason when giving the fee back fails too', async () => {
   const { pay } = await network({ prove: async () => { throw new Error('Job Queue full'); }, stuck: true });
   const e = await pay(await finished()).catch((x: Error) => x) as Error;
   expect(JSON.stringify(e, (_, v) => (v instanceof Error ? { m: v.message, c: v.cause, e: (v as AggregateError).errors } : v))).toMatch(/Queue full/);
+});
+
+it('a call that would fail is not paid for, and may be sent again when it fits', async () => {
+  let why: string | undefined = 'mismatch', landed = 0;
+  const { pay, held } = await network({ land: async () => { landed++; }, whyNot: async () => why }), call = await finished();
+  await expect(pay(call)).rejects.toThrow(REFUSED); // the sentence that makes the page try again with a new proof
+  expect([held.size, landed]).toEqual([0, 0]);
+  why = undefined;
+  await pay(call);
+  expect(landed).toBe(1);
+});
+
+it("looks when it is this call's turn, because the one before it can change everything", async () => {
+  const log: string[] = [];
+  let gate = () => {};
+  const { pay } = await network({
+    land: async () => {}, whyNot: async () => { log.push('look'); return undefined; },
+    prove: async () => { if (!log.includes('fee')) { log.push('fee'); await new Promise<void>((r) => { gate = r; }); } },
+  });
+  const both = [await finished(), await finished()].map((c) => pay(c));
+  await expect.poll(() => log).toEqual(['look', 'fee']);
+  gate();
+  await Promise.all(both);
+  expect(log).toEqual(['look', 'fee', 'look']);
+});
+
+it('pays for nothing it could not look at, and a look that hangs does not hold up the next person', async () => {
+  let looks = 0, landed = 0;
+  const { pay, held } = await network({ land: async () => { landed++; }, times: { fee: 60 }, whyNot: () => {
+    looks++;
+    return looks === 1 ? new Promise(() => {}) : looks === 2 ? Promise.reject(new Error('the indexer is down')) : Promise.resolve(undefined);
+  } });
+  const done = await Promise.allSettled([await finished(), await finished(), await finished()].map((c) => pay(c)));
+  expect(done.map((d) => d.status)).toEqual(['rejected', 'rejected', 'fulfilled']);
+  expect([held.size, landed]).toEqual([0, 1]);
 });

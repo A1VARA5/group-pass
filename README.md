@@ -87,7 +87,7 @@ Now every pair has its own random number and its own lock. If you do any crypto 
 
 **Two people vote in the same second.** Both change the same number, so one fails. Now there are 16 boxes and you land in a random one. If you still bump into someone the page tries again.
 
-**Failed votes still cost money.** A late vote gets into a block, fails in there, and the fee is gone. "The server took it" doesn't mean it worked. Go and read the chain.
+**Failed votes still cost money.** A late vote gets into a block, fails in there, and the fee is gone. "The server took it" doesn't mean it worked. Go and read the chain. Now my server tries every call on its own copy of the chain first, and only pays if it would work.
 
 **It got too big to put online.** I had 12 actions and the chain said no, a contract has to fit in one transaction. Now it's 10. Check that early, don't build all 12 first like me.
 
@@ -161,7 +161,7 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 222 on the contract and server, 65 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 227 on the contract and server, 65 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
 `npm audit` will complain about 23 things, none of them high. Most come in with Midnight's own wallet packages. Don't run `npm audit fix --force`, it throws out the Midnight tool this runs on and puts in a really old one.
 
@@ -173,6 +173,7 @@ No blockchain needed for that, it's the quick tests: 222 on the contract and ser
 | `contract/count.ts` | counts votes without opening them |
 | `contract/roomy.ts` | the spare budget, so a crowd fits |
 | `src/server/payer.ts` | pays the fee, so members don't need money |
+| `src/server/tryout.ts` | tries a call on a copy of the chain before we pay for it |
 | `src/change-keys.ts` | two of three people can change the rules |
 | `src/test/cheat.sim.test.ts` | the cheater |
 | `src/test/tampered.sim.test.ts` | the 1,644 changes |
