@@ -1,10 +1,10 @@
 // Secret votes: every rule, every way we could think of to cheat, and what the public can see.
-import { ecAdd, ecMulGenerator, type JubjubPoint } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
+import { ecAdd, ecMul, ecMulGenerator, type JubjubPoint } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
 import { expectRejects } from '@midnightntwrk/mnkit-sim';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { anyBox, BOXES, findTotal } from '../../contract/count.js';
 import { pureCircuits } from '../../contract/managed/member-pass/contract/index.js';
-import { createMemberPassPrivateState, randomScalar, randomSecret, witnesses } from '../../contract/witnesses.js';
+import { createMemberPassPrivateState, CURVE_ORDER, randomScalar, randomSecret, witnesses } from '../../contract/witnesses.js';
 import { boss, group, inviteOf, keyOf, name, type Lies } from './group.js';
 
 const PIZZA = name('Pizza?'), PARK = name('Move to the park?');
@@ -26,7 +26,7 @@ const sealed = (g: World, id = PIZZA) => g.read().sealedVotes.lookup(id).read();
 const result = (g: World, id = PIZZA) => (g.read().results.member(id) ? g.read().results.lookup(id) : undefined);
 
 describe('a vote', () => {
-  for (const seats of [[0, 1], [1, 2], [2, 0]]) {
+  for (const seats of [[0, 1], [1, 2], [2, 0], [1, 0], [2, 1], [0, 2]]) {
     it(`organisers ${seats} open the total together, whichever box people used`, async () => {
       const g = await start(5);
       const answers = [true, false, true, true, false], used = [0n, 15n, 7n, 7n, 0n];
@@ -175,8 +175,23 @@ describe('cheating in a vote', () => {
     await expectRejects(() => g.openVote(PIZZA, CLOSES + 99n), 'This vote already exists');
   });
   it('a vote that would not be sealed is refused', async () => {
-    const g = await start(1, { voteRandomness: ({ privateState }) => [privateState, 0n] });
-    await expectRejects(() => g.by(g.people[0]!, 'cast', PIZZA, true, 0n), 'This vote would not be sealed');
+    let r = [0n, 0n, 0n];
+    const g = await start(1, { voteRandomness: ({ privateState }) => [privateState, r] });
+    for (r of [[0n, 5n, 6n], [5n, 0n, 6n], [5n, 6n, 0n]]) await expectRejects(() => g.by(g.people[0]!, 'cast', PIZZA, true, 0n), 'This vote would not be sealed');
+  });
+  it('an organiser who shows one secret and counts with another gets the key of the first', async () => {
+    let reads = 9;
+    const g = await start(0, { organiserSecret: ({ privateState }) => [privateState, reads++ === 0 || reads > 9 ? privateState.organiserSecret! : new Uint8Array(32)] });
+    reads = 0;
+    await g.by(g.bosses[0]!, 'getReady');
+    const keys = [...g.read().ready].map(([, key]) => key), same = (a: { x: bigint }, b: { x: bigint }) => a.x === b.x;
+    expect(keys.some((k) => same(k, pureCircuits.countingKey(new Uint8Array(32)))), 'a key everybody knows').toBe(false);
+    expect(keys.some((k) => same(k, pureCircuits.countingKey(g.bosses[0]!.organiserSecret!)))).toBe(true);
+  });
+  it('a vote that uses the same randomness for two pairs is refused, one organiser could open it', async () => {
+    let r = [0n, 0n, 0n];
+    const g = await start(1, { voteRandomness: ({ privateState }) => [privateState, r] });
+    for (r of [[5n, 5n, 6n], [6n, 5n, 5n], [5n, 6n, 5n], [5n, 5n, 5n]]) await expectRejects(() => g.by(g.people[0]!, 'cast', PIZZA, true, 0n), 'Every pair needs its own randomness');
   });
   it('there are 16 boxes and three organisers, not more', async () => {
     const g = await start();
@@ -243,14 +258,40 @@ describe('what a vote gives away', () => {
     expect([yes, seen[0]!.shape]).toEqual([no, seen[1]!.shape]);
   });
 
-  it('one organiser learns nothing from a single vote, two learn the answer but not the person', async () => {
+  /** Every way to add and subtract these points, up to twice each. True if one of them is the answer. */
+  const opens = (sealed: JubjubPoint[], known: JubjubPoint[]) => {
+    const zero = ecMulGenerator(0n), minus = (a: JubjubPoint) => ecMul(a, CURVE_ORDER - 1n);
+    const times = (a: JubjubPoint) => [zero, a, ecAdd(a, a), minus(a), minus(ecAdd(a, a))];
+    const all = (points: JubjubPoint[]) => points.map(times).reduce((sums, five) => sums.flatMap(([sum, n]) => five.map((x, i) => [ecAdd(sum, x), n + [0, 1, 2, -1, -2][i]!] as [JubjubPoint, number])), [[zero, 0]] as [JubjubPoint, number][]);
+    const at = (a: JubjubPoint) => `${a.x},${a.y}`;
+    // What is left after taking the locks off has to be the answer, as many times as we added it: yes is one, no is nothing.
+    const locks = new Set(all(known).map(([sum]) => at(sum)));
+    return all(sealed).some(([sum, n]) => n !== 0 && locks.has(at(ecAdd(sum, ecMulGenerator((CURVE_ORDER - BigInt(n)) % CURVE_ORDER)))));
+  };
+
+  it('one organiser learns nothing from a single vote, however they add and subtract, two learn the answer but not the person', async () => {
     const g = await start(1);
     await g.by(g.people[0]!, 'cast', PIZZA, true, 0n);
-    const { lock, without } = boxOf(g), yes = ecMulGenerator(1n), no = ecMulGenerator(0n);
-    const parts = g.bosses.map((o) => pureCircuits.partOf(o.organiserSecret!, lock));
-    for (const w of without) for (const part of parts) for (const answer of [yes, no]) expect(same(w, ecAdd(part, answer))).toBe(false);
-    // Two together can, at any time. The spec says so.
-    expect(same(without[2]!, ecAdd(ecAdd(parts[0]!, parts[1]!), yes))).toBe(true);
+    const box = boxOf(g), { locks } = box;
+    const partsOf = (o: typeof g.bosses[0]) => locks.map((l) => pureCircuits.partOf(o.organiserSecret!, l));
+    expect(opens(box.without, locks), 'everyone').toBe(false);
+    for (const [seat, o] of g.bosses.entries()) expect(opens(box.without, partsOf(o)), `organiser ${seat} alone`).toBe(false);
+    // Two together can, at any time. The spec says so. It also shows that this search finds things.
+    expect(opens(box.without, [...partsOf(g.bosses[0]), ...partsOf(g.bosses[1])]), 'two together').toBe(true);
+  });
+
+  it('after the first organiser helped, nobody but another organiser can work out the total', async () => {
+    for (const seat of [0, 1, 2]) {
+      const g = await start(3);
+      for (const [i, p] of g.people.entries()) await g.by(p, 'cast', PIZZA, i === 0, 0n);
+      clock(CLOSES);
+      await g.help(PIZZA, seat);
+      const { shares } = g.read().parts.lookup(PIZZA), box = boxOf(g);
+      expect(opens(box.without, shares), 'everyone').toBe(false);
+      const next = g.bosses[(seat + 1) % 3]!;
+      expect(opens(box.without, [...shares, ...box.locks.map((l) => pureCircuits.partOf(next.organiserSecret!, l))]), 'the next organiser').toBe(true);
+      clock(NOW);
+    }
   });
 
   it('the same vote sent twice is sealed anew, so comparing two tries tells nothing', async () => {
@@ -258,15 +299,15 @@ describe('what a vote gives away', () => {
     for (const answer of [true, false, true]) {
       const before = (g.sim as any).state;
       await g.by(g.people[0]!, 'cast', PIZZA, answer, 0n);
-      locks.push(boxOf(g).lock.x);
+      locks.push(...boxOf(g).locks.map((l) => l.x));
       (g.sim as any).state = before; // the first try never landed
     }
-    expect(new Set(locks).size).toBe(3);
+    expect(new Set(locks).size).toBe(9);
   });
 
   it('nothing secret is shown, and no link to the member', async () => {
-    let r = 0n;
-    const g = await start(3, { voteRandomness: ({ privateState }) => [privateState, r = randomScalar()] });
+    let r: bigint[] = [];
+    const g = await start(3, { voteRandomness: ({ privateState }) => [privateState, r = [randomScalar(), randomScalar(), randomScalar()]] });
     const bytes = (n: bigint) => Uint8Array.from(Buffer.from(n.toString(16).padStart(64, '0'), 'hex'));
     const has = (values: string[], v: Uint8Array) => [v, Uint8Array.from(v).reverse()].some((x) => [0, 8, 16].some((at) => values.some((s) => s.includes(hex(x.slice(at, at + 16))))));
     const here = Uint8Array.from(Buffer.from(g.sim.address, 'hex'));
@@ -274,7 +315,7 @@ describe('what a vote gives away', () => {
       const { values } = shown(g);
       for (const q of g.people) for (const [what, v] of Object.entries({ secret: q.secret, randomness: q.randomness, envelope: pureCircuits.envelopeFor(q.secret, q.randomness), invite: inviteOf(q) })) expect(has(values, v), `${what} in ${where}`).toBe(false);
       for (const o of g.bosses) expect(has(values, o.organiserSecret!), `an organiser secret in ${where}`).toBe(false);
-      expect(has(values, bytes(r)), `the randomness in ${where}`).toBe(false);
+      for (const one of r) expect(has(values, bytes(one)), `the randomness in ${where}`).toBe(false);
       return values;
     };
     for (const p of g.people) {

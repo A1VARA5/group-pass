@@ -73,7 +73,8 @@ describe.skipIf(network !== 'local')('the commands', () => {
     mkdirSync('test-output', { recursive: true });
     writeFileSync('test-output/swapped.json', JSON.stringify({ ...asked, rule: readFileSync(`${zkConfigPath}/keys/cast.verifier`).toString('hex') } satisfies Change));
     expect(await fails('change-key', ['agree', 'test-output/swapped.json'], '2')).toContain('Your own build makes another rule');
-    expect(await works('change-key', ['agree', file], '2')).toContain('Done');
+    expect(await works('change-key', ['agree', file], '2')).toContain('Nothing is signed yet');
+    expect(await works('change-key', ['agree', file, 'yes'], '2')).toContain('Done');
 
     await withWallet(async (p) => {
       await open(p, 'after');
@@ -83,7 +84,7 @@ describe.skipIf(network !== 'local')('the commands', () => {
 
     expect(await works('change-key', ['mine'], 'mine')).toContain(value('mine'));
     await works('change-key', ['swap', value(3), value('mine')], '1');
-    expect(await works('change-key', ['agree', `swap-key-${network}.json`], '2')).toContain('Done');
+    expect(await works('change-key', ['agree', `swap-key-${network}.json`, 'yes'], '2')).toContain('Done');
     const now = await works('change-key', ['who']);
     expect([now.includes(value('mine')), now.includes(value(3))]).toEqual([true, false]);
     expect(await fails('change-key', ['swap', value(1), value(3)], '3')).toContain('not one of the three');

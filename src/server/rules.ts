@@ -4,7 +4,8 @@ import type { ContractAction, LedgerParameters, Proofish, Bindingish, Signaturis
 export const CIRCUITS = ['invite', 'setEvent', 'join', 'checkIn', 'remove', 'openVote', 'cast', 'helpCount', 'swapOrganiser', 'getReady'] as const;
 export const MAX_TX_BYTES = 64 * 1024;
 
-export const MAX_FEE = 10n ** 18n;
+/** About 30 times what a vote costs. */
+export const MAX_FEE = 5n * 10n ** 16n;
 export const LONGEST_MS = 2 * 3_600_000;
 
 export class Refused extends Error {
@@ -76,6 +77,9 @@ export class Limits {
     this.people.set(who, used + 1);
     this.total++;
   }
+
+  /** For a call that cost us nothing. The visitor's own count stays, but strangers can't use up everybody's day with junk. */
+  nothingSpent(): void { this.total = Math.max(0, this.total - 1); }
 
   /** For a try that failed because we were busy. */
   giveBack(who: string): void {

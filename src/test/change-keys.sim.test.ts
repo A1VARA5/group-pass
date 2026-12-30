@@ -2,7 +2,7 @@
 import { sampleSigningKey, signatureVerifyingKey, verifySignature } from '@midnightntwrk/midnight-js-protocol/v9';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { mustMatchMyBuild, repair, sign, swapHolder, type Change, type Swap } from '../change-keys.js';
+import { mustMatchMyBuild, oneSwap, repair, sign, swapHolder, type Change, type Swap } from '../change-keys.js';
 
 const keys = Array.from({ length: 4 }, () => sampleSigningKey());
 const holders = keys.map(signatureVerifyingKey), rules = { committee: holders.slice(0, 3), threshold: 2, counter: 5n };
@@ -15,6 +15,11 @@ describe('the keys that can change the rules', () => {
     const agreed = sign(JSON.parse(JSON.stringify(asked)) as Swap, rules, keys[1]!);
     expect(agreed.signed.map(([seat]) => seat)).toEqual([0, 1]);
     expect(agreed.holders.map((h) => h.value)).toEqual([holders[0]!.value, holders[1]!.value, fresh]);
+  });
+  it('a file that swaps more than one key is refused, whatever the sender says about it', () => {
+    const asked = swapHolder(address, rules, holders[2]!.value, fresh), mine = Array.from({ length: 3 }, () => signatureVerifyingKey(sampleSigningKey()));
+    expect(oneSwap(asked, rules)).toEqual({ leaves: holders[2]!.value, comes: fresh });
+    for (const taken of [mine, [holders[0]!, mine[1]!, mine[2]!], holders.slice(0, 3)]) expect(() => oneSwap({ ...asked, holders: taken }, rules)).toThrow('exactly one key');
   });
   it('a signature is worth nothing for another change', () => {
     const [, one] = sign(swapHolder(address, rules, holders[2]!.value, fresh), rules, keys[0]!).signed[0]!;

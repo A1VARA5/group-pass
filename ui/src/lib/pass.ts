@@ -77,6 +77,9 @@ export function whoAmI(state: MemberPassPrivateState, l: Ledger): Me {
 export const checkedIn = (state: MemberPassPrivateState, id: Uint8Array, contractAddress: string, l: Ledger) =>
   l.stamps.member(id) && l.stamps.lookup(id).member(pureCircuits.stampFor(state.secret, id, unhex(contractAddress)));
 
+/** When a vote ends, in seconds. The first minute is gone before anybody can see it: a real wallet has to sign it and a block has to take it. */
+export const endsAfter = (minutes: number, now = Date.now()): bigint => BigInt(Math.floor(now / 1000) + 60 + minutes * 60);
+
 export type VoteRow = { id: Uint8Array; key: string; question: string; ends: bigint; sealed: bigint; yes: bigint | undefined; helped: number | undefined; phase: "open" | "few" | "counting" | "done" };
 export const votes = (l: Ledger, now = Date.now()): VoteRow[] => {
   const t = BigInt(Math.floor(now / 1000));

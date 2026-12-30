@@ -46,7 +46,7 @@ const server = createApp({
   indexer: { http: config.indexer, ws: config.indexerWS },
   reads: new Limits(number('READS_PER_VISITOR_PER_HOUR', 15_000), number('READS_PER_DAY', 40_000)),
   connect: ['http://127.0.0.1:6300'],
-}).listen(port, host, () => logger.info(`Member pass is on http://${host}:${port}`));
+}).listen(port, host, () => logger.info(`Group Pass is on http://${host}:${port}`));
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => {
   server.close();

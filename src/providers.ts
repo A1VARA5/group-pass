@@ -39,7 +39,7 @@ export type PrivateStateStore = {
 
 /**
  * The providers for one contract. Without `privateState` the store is a
- * throwaway one for tests: a fresh name each call, under ./midnight-level-db.
+ * throwaway one for tests: a fresh folder each call, in ./midnight-level-db.
  * scripts/deploy.ts passes a persistent store instead.
  */
 export function buildProviders(
@@ -49,13 +49,13 @@ export function buildProviders(
   privateState?: PrivateStateStore,
 ): MemberPassProviders {
   const zkConfigProvider = new NodeZkConfigProvider<MemberPassCircuits>(zkConfigPath);
+  // A database lets one program in at a time, so every throwaway one gets its own folder.
+  // The random part keeps them apart when a test makes several in the same millisecond.
+  const name = `member-pass-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   return {
     privateStateProvider: levelPrivateStateProvider({
-      ...(privateState ? { midnightDbName: privateState.dbName } : {}),
-      // The random suffix keeps each provider set's private-state store separate
-      // when a test builds several sets (wallets, contracts) in the same millisecond.
-      privateStateStoreName:
-        privateState?.storeName ?? `member-pass-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      midnightDbName: privateState?.dbName ?? `midnight-level-db/${name}`,
+      privateStateStoreName: privateState?.storeName ?? name,
       // this password has requirements (capital/special chars >= 3)
       privateStoragePasswordProvider: () => privateState?.password ?? 'MemberPass-Test-Password',
       accountId: wallet.getCoinPublicKey(),

@@ -190,6 +190,23 @@ describe('the web server', () => {
     expect([r.status, await r.json()]).toEqual([502, { error: LOST }]);
   });
 
+  it('junk and refused calls use up a visitor, not the free limit everyone shares', async () => {
+    let answer: () => string = () => { throw new Error('the chain said no'); };
+    const { pay } = await start({ limits: new Limits(9, 2), pay: async () => answer() });
+    for (const bad of ['{}', '{"tx":"zz"}', '{"tx":"ab"}', '{"tx":"ab"}']) expect((await pay(bad)).status).not.toBe(429);
+    // Money that was spent, or might have been, does count.
+    answer = () => 'in';
+    expect((await pay('{"tx":"ab"}')).status).toBe(200);
+    answer = () => { throw new MayHaveLanded('no answer'); };
+    expect((await pay('{"tx":"ab"}')).status).toBe(502);
+    expect((await pay('{"tx":"ab"}')).status).toBe(429);
+  });
+
+  it('junk still uses up the visitor who sends it', async () => {
+    const { pay } = await start({ limits: new Limits(2, 99) });
+    expect([(await pay('{}')).status, (await pay('{}')).status, (await pay('{}')).status]).toEqual([400, 400, 429]);
+  });
+
   it('turns people away when the queue is full', async () => {
     let open = () => {};
     const gate = new Promise<void>((r) => { open = r; });

@@ -100,9 +100,12 @@ export function createApp({ logger, limits, pay, settings, connect, indexer, rea
       jsonOnly(req);
       const from = who(req);
       limits.take(from);
-      const tx = txFrom(await readBody(req, MAX_TX_BYTES * 2 + 100));
-      try { return send(res, 200, { txId: await ifRoom(() => pay(tx)) }); } catch (e) {
+      try {
+        const tx = txFrom(await readBody(req, MAX_TX_BYTES * 2 + 100));
+        return send(res, 200, { txId: await ifRoom(() => pay(tx)) });
+      } catch (e) {
         if (outOfCoins(e) || (e instanceof Refused && e.status === 503)) limits.giveBack(from);
+        else if (!(e instanceof MayHaveLanded)) limits.nothingSpent();
         throw e;
       }
     }

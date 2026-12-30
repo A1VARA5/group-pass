@@ -95,6 +95,14 @@ it('live updates go through, checked', async () => {
   expect(wsSeen).toHaveLength(1);
 });
 
+it('every live question counts, not only opening the line', async () => {
+  const s = await dial() as WebSocket, closed = new Promise((r) => s.on('close', r));
+  for (let id = 0; id < 20; id++) s.send(JSON.stringify({ id: String(id), type: 'subscribe', payload: { query, variables: { address: OURS } } }));
+  await closed;
+  expect(wsSeen.length).toBeLessThan(5); // five reads an hour here, and opening the line was one
+  expect(await dial()).toBe(429);
+});
+
 it('live updates: only our own page, only so many, only that address', async () => {
   expect(await dial('https://evil.example')).toBe(403);
   expect(await dial(url, '/other')).toBe(404);

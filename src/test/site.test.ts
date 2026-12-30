@@ -172,7 +172,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
       await p.getByRole('heading', { name: 'You are a member' }).waitFor();
     }
     await organiser.getByLabel('New yes or no vote').fill('Pizza?');
-    await organiser.getByLabel('Open for').selectOption('2');
+    await organiser.getByLabel('Open for').selectOption('5');
     await organiser.getByRole('button', { name: 'Open vote' }).click();
     // All three at the same moment.
     await Promise.all(([[member, 'Yes'], [organiser, 'Yes'], [second, 'No']] as const).map(async ([p, answer]) => {
@@ -181,7 +181,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     }));
     await organiser.getByText('3 sealed votes').waitFor();
     await shots(member, '6-voted');
-    await organiser.getByRole('button', { name: 'Help count Pizza?' }).click({ timeout: 180_000 });
+    await organiser.getByRole('button', { name: 'Help count Pizza?' }).click({ timeout: 480_000 }); // five minutes and one spare
     await organiser.getByText('Your part is in.').waitFor();
     expect(await organiser.getByRole('button', { name: /Help count/ }).count()).toBe(0);
     await shots(organiser, '7-one-part');
@@ -223,5 +223,5 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await member.getByRole('heading', { name: 'You are an organiser' }).waitFor();
     await shots(member, '9-new-organiser');
     expect(complaints).toEqual([]);
-  });
+  }, 20 * 60_000);
 });

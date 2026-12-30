@@ -67,6 +67,12 @@ So don't take my word for anything in here either. Run it, change something, see
 
 ## Stuff that went wrong, so you can skip it
 
+**One organiser could read every single vote.** This is the worst one. Every vote is locked three times, once for each pair of organisers, and I used the same random number for all three. Add two of the locks, take away the third, and the vote falls out. No second organiser, no trace, nothing.
+
+196 tests were green. Breaking all my rules one by one didn't find it either, because no rule was missing. The idea was wrong. It only came out when the code got attacked from zero, without my notes, and then it took about 3 minutes. My own test had tried every lock alone and never two together.
+
+Now every pair has its own random number and its own lock. If you do any crypto yourself, get somebody who hasn't read your explanation to break it.
+
 **20 people press the button, 6 get in.** Every call has a work budget, and by default you get exactly what you need right now. Someone else lands first, you need a tiny bit more, and the chain says no. So now every call takes some spare. Steal it from [contract/roomy.ts](contract/roomy.ts).
 
 **My fix for that was broken too.** Part of the budget is actually a refund. I asked for too much of it and every single call got refused. My test was green the whole time, because it only compared numbers and never asked the real thing.
@@ -91,7 +97,7 @@ So don't take my word for anything in here either. Run it, change something, see
 
 **The thing that checks my tests was lying as well.** It breaks a rule and waits for a test to fail. On a busy computer some slow tests just ran out of time, and it went "yep, a test noticed". Running out of time isn't noticing. Now it has to be a real fail, and an untouched copy has to pass first.
 
-**2 minutes to vote wasn't 2 minutes.** I tried it with my own wallet and missed my own vote. The clock started when I pressed the button, then signing and waiting for the block ate half of it. The robots were quick enough, so no test ever said a word. Now there's a spare minute, and the shortest vote is 5.
+**2 minutes to vote wasn't 2 minutes.** I tried it with my own wallet and missed my own vote. The clock started when I pressed the button, then signing and waiting for the block ate half of it. The robots were quick enough, so no test ever said a word. Now there's a spare minute, and the shortest one on the page is 5.
 
 **A box nobody could read.** In Safari's engine it was white with nearly white text. Every test passed. Look at your own screenshots.
 
@@ -114,7 +120,7 @@ It breaks my safety rules one at a time, over a hundred ways, and checks that a 
 What I've thrown at it so far:
 
 - a member who cheats: takes all the checks out of the app and makes a proof anyway
-- a finished call with every value changed, one at a time, 1,375 times
+- a finished call with every value changed, one at a time, 1,644 times
 - 20 people doing the same thing at the same second
 - pulling the plug: indexer gone, node gone, server killed in the middle of a payment
 - a stolen organiser link
@@ -129,15 +135,15 @@ What I haven't done: a room full of real people, and anyone smarter than me atta
 - Whoever sent you the invite knows you're a member. They just can't see what you do after that.
 - Everyone sees when a check in or a vote happened. Walk in alone at 7 and check in at 7:01, and yeah, that was you.
 - Tiny group? People can guess it was you. The page warns you.
-- 3 people vote and 2 of them talk, so they know the third one.
+- 3 people vote and 2 of them talk, so they know the third one. One organiser can do that alone: invite two fake members, vote with both, and wait for a third.
 - Everyone says yes, so everyone knows what you said. That's just maths.
-- Two organisers together can open one vote. They get an answer and no name, but if they know when you voted they know it's yours.
+- Two organisers together can open one vote whenever they want. They get an answer and no name, but if they know when you voted they know it's yours.
 - You can prove to somebody how you voted, so it won't stop people buying votes.
 - The server that pays your fee sees your internet address. It doesn't save it, but you only have my word for that. Run your own.
 
 ## Run it
 
-Linux, or Ubuntu on Windows. You need Node 22 and Midnight's [Compact tools](https://docs.midnight.network).
+Linux, or Ubuntu on Windows. You need Node 22 and Midnight's [Compact tools](https://docs.midnight.network/getting-started/installation).
 
 ```bash
 compact update 0.37.0
@@ -149,7 +155,9 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 195 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 206 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+
+`npm audit` will complain about 23 things, none of them high. Most come in with Midnight's own wallet packages. Don't run `npm audit fix --force`, it throws out the Midnight tool this runs on and puts in a really old one.
 
 ## Where to look
 
@@ -161,7 +169,7 @@ No blockchain needed for that, it's the quick tests: 195 on the contract and ser
 | `src/server/payer.ts` | pays the fee, so members don't need money |
 | `src/change-keys.ts` | two of three people can change the rules |
 | `src/test/cheat.sim.test.ts` | the cheater |
-| `src/test/tampered.sim.test.ts` | the 1,375 changes |
+| `src/test/tampered.sim.test.ts` | the 1,644 changes |
 
 ## It's free
 

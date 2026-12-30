@@ -87,14 +87,14 @@ const report = (c, said) => { missed.push(c); console.log(`${c.file}:${c.line} $
 await Promise.all(Array.from({ length: Math.min(4, Math.max(1, availableParallelism() >> 2)) }, async () => {
   for (let c = todo.shift(); c; c = todo.shift()) {
     const said = await tryOut(c);
-    if (said === 'out of time') late.push(c);
+    if (said === 'out of time' || said.startsWith('the tests could not run')) late.push([c, said]);
     else if (said !== 'noticed') report(c, said);
   }
 }));
 // Once more, alone. A rule that is gone can make a test wait forever, then it is late again and that counts.
-for (const c of late) {
+for (const [c, first] of late) {
   const said = await tryOut(c);
-  if (said !== 'noticed' && said !== 'out of time') report(c, said);
+  if (said !== 'noticed' && !(said === 'out of time' && first === said)) report(c, said);
 }
 console.log(missed.length ? `${missed.length} of ${all.length} got through` : `A test noticed every one of the ${all.length}`);
 process.exitCode = missed.length ? 1 : 0;

@@ -17,10 +17,11 @@ export function findTotal(l: Ledger, id: Uint8Array, seat: number, secret: Uint8
   if (!l.parts.member(id)) return undefined;
   const first = l.parts.lookup(id), boxes = [...l.boxes.lookup(id)].map(([, box]) => box);
   const absent = 3 - Number(first.seat) - seat;
-  const mine = pureCircuits.partOf(secret, boxes.map((b) => b.lock).reduce((a, b) => ecAdd(a, b)));
+  const mine = pureCircuits.partOf(secret, boxes.map((b) => b.locks[absent]!).reduce((a, b) => ecAdd(a, b)));
+  const theirs = first.shares[(absent - Number(first.seat) + 3) % 3 - 1]!; // for the next seat after theirs, or the one after that
   const sealed = boxes.map((b) => b.without[absent]!).reduce((a, b) => ecAdd(a, b));
   const one = ecMulGenerator(1n);
-  let guess = ecAdd(first.share, mine);
+  let guess = ecAdd(theirs, mine);
   for (let yes = 0n; yes <= l.sealedVotes.lookup(id).read(); yes++, guess = ecAdd(guess, one)) {
     if (guess.x === sealed.x && guess.y === sealed.y) return yes;
   }

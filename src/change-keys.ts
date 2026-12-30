@@ -54,6 +54,14 @@ export function swapHolder(address: string, rules: Rules, leaving: string, comin
   return change;
 }
 
+/** Who leaves and who comes. A file can hold three new keys while its sender says "it's only my new one", and that would hand them everything. */
+export function oneSwap(change: Swap, rules: Pick<Rules, 'committee'>): { leaves: string; comes: string } {
+  const now = rules.committee.map((h) => h.value), next = change.holders.map((h) => h.value);
+  const leaves = now.filter((h) => !next.includes(h)), comes = next.filter((h) => !now.includes(h));
+  if (leaves.length !== 1 || comes.length !== 1 || next.length !== 3) throw new Error('A file may swap exactly one key. Don\'t agree to this one');
+  return { leaves: leaves[0]!, comes: comes[0]! };
+}
+
 /** Puts the rule from my own build on the chain. Nobody has signed it yet. */
 export function repair(address: string, rules: Rules, action: string, now: Uint8Array | undefined, mine: Uint8Array): Repair {
   if (now && Buffer.from(now).equals(mine)) throw new Error(`The chain already has this rule for ${action}`);

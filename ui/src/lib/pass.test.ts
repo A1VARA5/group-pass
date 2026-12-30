@@ -1,6 +1,10 @@
 import { ProviderFailedError, SubmitRejectionUndiagnosedError } from "@midnightntwrk/midnight-js-contracts";
 import { describe, expect, it } from "vitest";
-import { LOST, eventId, eventName, inviteFrom, inviteLink, plainReason, readLink } from "./pass";
+import { LOST, endsAfter, eventId, eventName, inviteFrom, inviteLink, plainReason, readLink } from "./pass";
+
+it("gives a vote one spare minute, because signing and landing eat the first one", () => {
+  expect(endsAfter(5, 1_000_999)).toBe(1_360n);
+});
 
 describe("event names", () => {
   it("survive the trip to the chain and back", () => {

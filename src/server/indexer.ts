@@ -71,6 +71,7 @@ export function live(server: Server, o: { indexer: Indexer; contractAddress: str
       page.on('message', (data) => {
         try {
           const text = clean(String(data), o.contractAddress, o.questions);
+          if (JSON.parse(text).type === 'subscribe') o.enter(req); // one line could ask without end otherwise
           if (up.readyState === WebSocket.OPEN) up.send(text);
           else if (early.push(text) > 20) end();
         } catch { end(); }

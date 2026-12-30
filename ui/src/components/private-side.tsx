@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 import { useWallet } from "@/hooks/use-wallet";
-import { checkedIn, eventId, events, inviteFrom, inviteLink, iVoted, keyFrom, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
+import { checkedIn, endsAfter, eventId, events, inviteFrom, inviteLink, iVoted, keyFrom, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
 import { pureCircuits, type Ledger } from "@/midnight/contract";
 import { openPass, type Pass } from "@/midnight/member-pass-api";
 import { useMidnightProviders } from "@/providers/midnight-providers";
@@ -143,7 +143,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
   }
   async function openVote(e: FormEvent) {
     e.preventDefault();
-    const ends = BigInt(Math.floor(Date.now() / 1000) + Number(minutes) * 60);
+    const ends = endsAfter(Number(minutes));
     if (await run("vote", async () => pass.openVote(eventId(question), ends, record), `${question.trim()} is open for votes`)) setQuestion("");
   }
   async function remove(e: FormEvent) {
@@ -222,7 +222,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
               </li>
             ))}
           </ul>
-          <p>Nobody can see what one person voted, only the total, and only if at least 3 people voted. Two organisers who break the rules together could open single votes, and guess whose one is if they know when that person voted.</p>
+          <p>Nobody can see what one person voted, only the total, and only if at least 3 people voted. Two organisers who break the rules together could open single votes, and guess whose one is if they know when that person voted. In a small vote, anyone who knows all the other answers knows yours.</p>
         </div>
       )}
 
@@ -275,7 +275,8 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
               </label>
               <label>Open for
                 <select value={minutes} onChange={(e) => setMinutes(e.target.value)}>
-                  <option value="2">2 minutes</option>
+                  <option value="5">5 minutes</option>
+                  <option value="15">15 minutes</option>
                   <option value="60">1 hour</option>
                   <option value="1440">1 day</option>
                   <option value="10080">1 week</option>

@@ -3,7 +3,8 @@
 //   npm run change-key who                        shows the three on the chain right now
 //   npm run change-key swap <leaving> <coming>    asks for it, and saves a file to send to another holder
 //   npm run change-key repair <action>            asks to put the rule from your own build on the chain, and saves a file too
-//   npm run change-key agree <file>               signs that file and sends it to the chain
+//   npm run change-key agree <file>               shows what is in that file
+//   npm run change-key agree <file> yes           signs it and sends it to the chain
 // Your key comes from .secrets/change-key-mine-<network>.txt, or set CHANGE_KEY=1, 2 or 3 for one the deploy made.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +15,7 @@ import { loadEnv } from 'vite';
 import { WebSocket } from 'ws';
 import { changeKeyFor } from '../contract/deploy-args.js';
 import { zkConfigPath } from '../contract/index.js';
-import { mustMatchMyBuild, repair, ruleOf, sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
+import { mustMatchMyBuild, oneSwap, repair, ruleOf, sendChange, sign, swapHolder, whoCanChange, type Change } from '../src/change-keys.js';
 import { readDeployments } from '../src/deployments.js';
 import { buildProviders, type MemberPassProviders } from '../src/providers.js';
 
@@ -61,14 +62,17 @@ if (what === 'mine') {
         mustMatchMyBuild(change, await myRule(providers, change.action));
         console.log(`Repairs: ${change.action}. The new rule is the same as the one this computer built.`);
       } else {
-        const now = rules.committee.map((h) => h.value), next = change.holders.map((h) => h.value);
-        console.log('Goes out:', now.filter((h) => !next.includes(h)).join(), '\nComes in:', next.filter((h) => !now.includes(h)).join());
+        const { leaves, comes } = oneSwap(change, rules);
+        console.log(`Goes out: ${leaves}\nComes in: ${comes}\nCall both of them first and compare every letter.`);
       }
-      await sendChange(providers, sign(change, rules, key));
-      console.log('Done. The chain has it.');
+      const signed = sign(change, rules, key);
+      if (second === 'yes') {
+        await sendChange(providers, signed);
+        console.log('Done. The chain has it.');
+      } else console.log(`Nothing is signed yet. If that is what you want: npm run change-key agree ${first} yes`);
     }
   } finally { await wallet.stop(); }
 } else {
-  console.log('npm run change-key mine | who | swap <leaving> <coming> | repair <action> | agree <file>');
+  console.log('npm run change-key mine | who | swap <leaving> <coming> | repair <action> | agree <file> [yes]');
   process.exitCode = 1;
 }

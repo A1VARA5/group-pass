@@ -34,7 +34,11 @@ People prove they belong to a group and check in to its events, without saying w
 | Used invite made again, to hide the first person from `remove` | `invite` checks `seats` | sim |
 | Member's own check in gives them away | nothing in it but the event, the stamp and the list version | sim, `transactions.sim.test.ts` |
 | Voting twice, or with the other answer | one mark per member per vote | sim, real chain |
+| An organiser proves one secret and counts with another, one everybody knows | `getReady` asks for the secret once and uses it for both | sim |
 | One organiser looks at the score early, or counts alone | every answer is sealed to pairs of organisers, `helpCount` waits for the end and wants two different ones | sim, real chain |
+| One organiser adds and subtracts the locks until a vote falls out | every pair has its own randomness and its own lock, made by the voter's own app. `cast` also refuses the same one twice, which catches a broken app. A voter who wants their own vote to be read can always manage that | sim, every combination up to twice each |
+| Somebody works out the total after only one organiser helped | their part is no use without a second organiser's secret | sim |
+| A key holder sends a file with three keys of their own and says "it's only my new one" | `oneSwap` allows one key per file, and nothing is signed before you say yes | sim, real chain |
 | Voting after the end, also with a proof made before it | `blockTimeLt`, decided by the chain | sim, real chain |
 | Saying a wrong total | it has to fit both parts and all the sealed votes added up | sim, real chain |
 | Giving a made up part, or somebody else's | the proof shows it was made with the secret behind that counting key | sim |
@@ -44,14 +48,14 @@ People prove they belong to a group and check in to its events, without saying w
 | Checking in to a closed event, also with a proof made before | its stamp list is gone | sim, real chain |
 | Matching one person's votes or check ins between groups | the contract's address is part of every mark and every stamp, the way MIP-0021 asks | sim |
 | Two organisers opening the total of one or two votes, which says who said what | `helpCount` wants at least 3 votes before anybody gives a part | sim |
-| Changing any one value in a finished call | the proof holds the call together, and the chain runs it again to check what was read | sim, `tampered.sim.test.ts`, 1,375 changes |
+| Changing any one value in a finished call | the proof holds the call together, and the chain runs it again to check what was read | sim, `tampered.sim.test.ts`, 1,644 changes |
 | Two check ins at once by one member | `stamps`, decided by the chain | sim, real chain |
 | Using our server to pay for other things | `mustBeOurs`: one call, our contract, our ten actions, no tokens, small fee | server, real chain |
 | Locking up our fee money by repeating calls | `Seen`, five minute fee time limit | server, real chain |
 | Changing someone's call on the way | the member's signature and proof | real chain |
 | A setting sends secrets to somebody else's proof server | `onThisPc` in `src/config.ts`, and the page may only talk to this computer | sim, server |
 | Whoever deployed it, or one key holder, replaces the contract's rules | the deploy hands that power to three keys and any two have to sign (`src/change-keys.ts`). Anyone can read the three on the chain | sim, real chain |
-| Flooding | per visitor and per day limits, a queue of 20, size limit | server |
+| Flooding | per visitor and per day limits, a queue of 50, size limit, junk doesn't count for the daily limit | server |
 | Stealing the invite from server logs | it sits after the `#`, which browsers don't send, and leaves the address bar once saved | site |
 | Injected scripts on the page | strict content security policy, no outside files | server, site |
 
@@ -67,7 +71,7 @@ Three things keep that table honest.
 
 - **Someone reading the chain** has every transaction ever made. They learn the lists below and nothing about who came. They can't test guesses, because every secret is 32 random bytes.
 - **A member who rewrites their own app** can lie in every witness. They can throw away their own membership. They can't check in twice, use somebody else's path, or come back after being removed without a new invite. One person with two invites counts as two members: the contract can't know.
-- **One organiser, or a thief with one link** can invite made up people, and open events and votes. Made up people can vote. They can't remove anyone or replace an organiser. The other two can replace them, and after that nothing they asked for or had ready works. The people they invited stay in until two organisers remove them. They can close an event early, and a closed one can't be opened again.
+- **One organiser, or a thief with one link** can invite made up people, and open events and votes. Made up people can vote. They can't remove anyone or replace an organiser. The other two can replace them, and after that nothing they asked for works, and new votes don't use their key. In votes that were already open they keep their counting seat, so together with one other organiser they can still open those. The people they invited stay in until two organisers remove them. They can close an event early, and a closed one can't be opened again.
 - **Two organisers together** can do everything. They can remove members until one is left. Then a check in is that person. The contract can't stop this, but it shows on the public record. They can also open a single sealed vote, or the score before the end, with a program of their own. It gives them an answer and a moment, not a name. Members have to trust two of the three with who is in and with their answers, not with who came.
 - **Whoever sets the app up** makes all three organiser secrets and all three change keys. So they are everybody, until the others move to a secret and a key only they know. Votes opened before that can be read by them forever. The page swaps secrets with one button and a yes from two organisers, `npm run change-key` does the same for the keys.
 - **Two key holders together** can replace any rule, so they can do anything, including to old votes that aren't counted yet. It shows on the chain. Give the keys to people who don't answer to each other.
@@ -79,21 +83,21 @@ Three things keep that table honest.
 ## How a vote works
 
 1. An organiser opens a yes or no question with an end time.
-2. A member sends a sealed answer. Everyone sees that one more person voted, and nothing else. That's all a member has to do.
-3. After the end, two of the three organisers press a button. The first one gives their part. The second one gives theirs, and the total comes out. The contract checks it against the sealed votes and then deletes them from the current record.
+2. A member sends a sealed answer. Everyone sees that one more person voted, when, into which box, and against which version of the member list. Not who, and not what. That's all a member has to do.
+3. After the end, two of the three organisers press a button. The first one gives their part, which is two values, one for each organiser who could come second. The second one gives theirs, and the total comes out. The contract checks it against the sealed votes and then deletes them from the current record.
 
-Under that it's ElGamal, a well known way to add up numbers while they're locked. Each answer is a 1 or a 0, locked three times, once for each pair of organisers. The locks add up, so the total can be opened without opening any answer. Each organiser's counting key is made from the secret they already have, so there's nothing new to lose.
+Under that it's ElGamal, a well known way to add up numbers while they're locked. Each answer is a 1 or a 0, locked three times, once for each pair of organisers. Every lock has its own randomness. With the same one in all three, any organiser could cancel out the other two and read the vote alone, and that's how it was until 30 December 2026. The locks add up, so the total can be opened without opening any answer. Each organiser's counting key is made from the secret they already have, and the contract checks that it's the same one, so there's nothing new to lose.
 
 Votes go into 16 boxes, and the page picks one at random. With a single box, two people voting in the same second would knock each other out.
 
 ## What still leaks, on purpose
 
-- The total. If everyone said yes, that gives the answers away. If three people vote and two of them compare notes, they know the third.
+- The total. If everyone said yes, that gives the answers away. If three people vote and two of them compare notes, they know the third. One organiser can do that alone, with two made up members. The minimum of 3 stops the total from being one person's answer, it doesn't stop somebody who controls the other votes.
 - When each vote was sent, and into which box. Not what it said.
 - Blockchains don't forget. The sealed votes leave the current record after counting, but old blocks keep them. If two of the three secrets leak in ten years, those votes can be opened then.
 - A member can prove to somebody else what they voted, so this does not stop vote buying.
 - Event names, how many members, how many invites are open, how many came and when, and which invite was removed when.
-- Each check in shows which version of the member list it was made against.
+- Each check in and each vote shows which version of the member list it was made against.
 - Which of the three organisers did what, as a code and not a name. Someone who uses the same organiser secret in two groups has the same code in both: the contract gets its organisers before it has an address, so the address can't be part of it.
 - An organiser can match an invite to the moment someone joined. Not to a check in.
 - With few members, or if someone joins and checks in straight after, people can guess. The page says so.
@@ -111,13 +115,13 @@ Votes go into 16 boxes, and the page picks one at random. With a single box, two
 - If two organisers lose their secrets, nobody can be removed or replaced any more.
 - Removing someone makes check ins that are on their way fail once. The page makes a new proof by itself.
 - Two votes in the same box at the same moment: one fails, and the page makes a new proof by itself.
-- A late vote never counts, but it does land in a block as a failed call, and our server has paid the fee for it. The limits per visitor and per day are what keep that small.
+- A late vote never counts, but it does land in a block as a failed call, and our server has paid the fee for it. A call with a lie in it can probably do the same, even from somebody without an invite. The limits per visitor and per day are what keep that small.
 - Questions are 32 letters at most. An organiser can pick a very short voting time. It shows.
-- Someone removed after voting still counts.
+- Someone removed after voting still counts. If they get a new invite during the same vote, they can vote again with the new membership.
 - A removed member's seat stays empty, and earlier check ins stay counted.
 - The public side is up to 8 seconds behind. An open page asks about 450 times an hour, only while someone looks at it.
 - 65,536 joins at most, ever. Limits are per server process, so run one.
-- A flood from many addresses can use up the daily free limit. Members can then wait or pay their own fee in another client.
+- A flood can use up the daily free limit: calls that cost a fee, or the 40,000 reads a day. About 89 hours of open pages use up the reads too, without anybody attacking. Members can then wait or pay their own fee in another client.
 - The server can only pay for as many calls at once as its wallet has DUST coins. With none free the line waits for the next one to come back, and only after about two minutes of that do people read "Very busy, please try again in a minute".
 - When the network gives no clear answer about a call, the page says it may still have worked and never tries again by itself. The fee money for it stays reserved for five minutes at most.
 - A call carries a bigger work budget than it needs, enough for 20 others landing first (`contract/roomy.ts`). If many more than that land between making a proof and sending it, the chain refuses it and the page makes a new one by itself.

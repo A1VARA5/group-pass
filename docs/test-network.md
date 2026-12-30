@@ -17,22 +17,24 @@ The change keys are the ones that can repair the contract later, two out of thre
 export MIDNIGHT_NETWORK=preview
 CHANGE_KEY=1 npm run change-key swap <the old line> <their line>
 CHANGE_KEY=2 npm run change-key agree swap-key-preview.json
+CHANGE_KEY=2 npm run change-key agree swap-key-preview.json yes
 ```
 
-`agree` shows who goes out and who comes in, then sends it. `CHANGE_KEY=1 npm run change-key who` shows the three that are on the chain right now.
+The first `agree` only shows who goes out and who comes in. Call both of them and compare before you say `yes`. A file that swaps more than one key is refused, because three new keys in one file means somebody is taking over. `CHANGE_KEY=1 npm run change-key who` shows the three that are on the chain right now.
 
 If a rule ever has to be replaced, for example because Midnight changed its proof system, build the new one with `npm run compile` and then two of the three do this:
 
 ```bash
 CHANGE_KEY=1 npm run change-key repair checkIn
 CHANGE_KEY=2 npm run change-key agree repair-checkIn-preview.json
+CHANGE_KEY=2 npm run change-key agree repair-checkIn-preview.json yes
 ```
 
 `agree` compares the file with the second person's own build and refuses if it isn't the same rule. So both of you need the same code, and both should read it first. The old rule goes out and the new one comes in within one transaction, so there is never a moment without it.
 
 For Preprod do the same with `PREPROD` and `.env.preprod`, plus `BLOCKFROST_PROJECT_ID`. That key is part of the indexer address, so the page never gets the address. It asks our server, which passes on only the page's own questions about our contract (`src/server/indexer.ts`).
 
-Group Pass has been through all of it on Preprod on 30 December 2026, first with wallets run by a script, then by me with Lace. Lace signs each step, so give a vote at least 5 minutes.
+Group Pass has been through all of it on Preprod on 30 December 2026, first with wallets run by a script, then by me with Lace. That was before I fixed the votes (it's in the README, first story). The fixed version has been through all of it on a real local chain, not on Preprod yet. Lace signs each step, so give a vote at least 5 minutes.
 
 | Setting | Default | |
 |---|---|---|
@@ -40,5 +42,5 @@ Group Pass has been through all of it on Preprod on 30 December 2026, first with
 | `PER_VISITOR_PER_HOUR` | 100 | calls the server pays for. A room on one Wi-Fi is one visitor, so set it above your number of guests |
 | `PER_DAY` | 500 | the same, for everyone together |
 | `READS_PER_VISITOR_PER_HOUR` | 15000 | reading the chain through the server |
-| `READS_PER_DAY` | 40000 | keep it under your Blockfrost plan |
+| `READS_PER_DAY` | 40000 | keep it under your Blockfrost plan. An open page asks about 450 times an hour, so this is around 89 hours of open pages for everyone together. 100 people with the page open use it up in under an hour |
 | `BEHIND_PROXY` | false | `true` only behind your own proxy that sets `X-Forwarded-For` |
