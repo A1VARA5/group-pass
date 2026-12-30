@@ -32,7 +32,7 @@ CHANGE_KEY=2 npm run change-key agree repair-checkIn-preview.json
 
 For Preprod do the same with `PREPROD` and `.env.preprod`, plus `BLOCKFROST_PROJECT_ID`. That key is part of the indexer address, so the page never gets the address. It asks our server, which passes on only the page's own questions about our contract (`src/server/indexer.ts`).
 
-I've done the Preprod steps with Lace on an older, smaller version. Group Pass has been through all of it on Preprod on 30 December 2026, with wallets run by a script and not with Lace yet.
+Group Pass has been through all of it on Preprod on 30 December 2026, first with wallets run by a script, then by me with Lace. Lace signs each step, so give a vote at least 5 minutes.
 
 | Setting | Default | |
 |---|---|---|

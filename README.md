@@ -11,19 +11,59 @@
 
 This is a test app, not a product. I made it to learn how to build on [Midnight](https://midnight.network), then spent most of my time trying to break it. It's all here so you can copy it, learn from it and break it more than I did.
 
-What it does: you check in at an event and vote on stuff, and nobody can see it was you. Not the public, not even the people running it.
+You check in at an event and vote on stuff, and nobody can see it was you. Not even the people running it. There are a few ways to still guess, and they're [all written down](#what-it-cant-hide).
 
 **Test networks only. Nobody outside has checked it, so please don't run anything serious on it.**
 
 ![Left: what only you see, a member who voted. Right: what everyone sees, three sealed votes and no names](docs/voted.png)
 
-Purple is your side and stays on your computer. Green is all everyone else gets.
+Purple is your side. Green is all everyone else gets.
+
+## How Midnight does this
+
+On a normal blockchain everybody sees everything. On Midnight you send a proof instead. It says "I followed the rules", and it doesn't say how or who.
+
+Here's what happens when you check in:
+
+1. Your secret sits in your browser. The chain only has a list of sealed envelopes, one for each member, and one of them was made from your secret.
+2. The contract runs on your computer first, with your secret, and that's where the proof comes from. It says "one of these envelopes is mine", and not which one.
+3. My server adds the fee. It gets the finished call with the proof, never your secret.
+4. The chain checks the proof, adds one stamp and counts one more person.
+
+And this is the actual code, a bit shortened:
+
+```
+export circuit checkIn(eventId: Bytes<32>): [] {
+  const secret = memberSecret();                       // yours, never sent
+  pathOf(envelopeFor(secret, memberRandomness()));     // one of the envelopes is mine
+
+  const stamp = disclose(stampFor(secret, eventId, kernel.self().bytes));
+  assert(!stamps.lookup(disclose(eventId)).member(stamp), "You already checked in to this event");
+  stamps.lookup(disclose(eventId)).insert(stamp);      // everyone sees this
+}
+```
+
+The words you'll keep seeing:
+
+- `ledger` is what's on the chain. Everyone can read all of it, forever.
+- `witness` is something from the user's computer, like that secret. The user can lie there, so the contract has to check it. This is the one people get wrong.
+- `circuit` is a rule you make a proof for.
+- `disclose()` means "yes, I know this becomes public". The compiler makes you write it. It hides nothing and protects nothing, it only stops you from leaking something by accident.
+- `assert` is where you say no.
+
+**Why the stamp works.** It's a hash of your secret, the event and the group. Come twice and it's the same stamp, so the chain refuses. Go to another event and it's a different one, so nobody can connect the two.
+
+**How votes get counted without opening them.** Every vote is locked with the organisers' keys, and locked votes can be added together while they're still locked. After the end two of the three organisers open the total together. The contract checks it, so they can't make up a number. If those two are crooks they could open single votes too, more about that [below](#what-it-cant-hide).
+
+**Why there's a server.** Fees on Midnight are paid in DUST, which slowly grows from the NIGHT you hold. A new member has none, so mine pays for them.
+
+**Who sees your secret.** Whoever makes the proof. So do it in your wallet or on your own computer, never on a proof server that belongs to somebody else.
 
 ## Don't trust AI too much. Or me
 
 Ask any AI if your contract is safe and it'll say yes, very nicely. Tests can lie to you as well. I had 179 of them, all green, and then I put 20 people on it at the same time and 14 couldn't get in. lol
 
-So don't take my word for anything in here either. Run it, change something, see if it falls over. That's the whole point of this repo.
+So don't take my word for anything in here either. Run it, change something, see if it falls over.
 
 ## Stuff that went wrong, so you can skip it
 
@@ -51,6 +91,8 @@ So don't take my word for anything in here either. Run it, change something, see
 
 **The thing that checks my tests was lying as well.** It breaks a rule and waits for a test to fail. On a busy computer some slow tests just ran out of time, and it went "yep, a test noticed". Running out of time isn't noticing. Now it has to be a real fail, and an untouched copy has to pass first.
 
+**2 minutes to vote wasn't 2 minutes.** I tried it with my own wallet and missed my own vote. The clock started when I pressed the button, then signing and waiting for the block ate half of it. The robots were quick enough, so no test ever said a word. Now there's a spare minute, and the shortest vote is 5.
+
 **A box nobody could read.** In Safari's engine it was white with nearly white text. Every test passed. Look at your own screenshots.
 
 ## Break it
@@ -74,11 +116,14 @@ What I've thrown at it so far:
 - a stolen organiser link
 - Chrome, Firefox and the engine Safari uses, with real proofs on a local chain
 - the whole thing on Midnight's public Preprod test network, with wallets run by a script
+- me with my own Lace wallet on Preprod: invite, join, check in, vote, count
 
-What I haven't done: voting with a real Lace wallet, real people, and anyone smarter than me attacking it. All the attacks and what stops them are in [SPEC.md](SPEC.md).
+What I haven't done: a room full of real people, and anyone smarter than me attacking it. All the attacks and what stops them are in [SPEC.md](SPEC.md).
 
 ## What it can't hide
 
+- Whoever sent you the invite knows you're a member. They just can't see what you do after that.
+- Everyone sees when a check in or a vote happened. Walk in alone at 7 and check in at 7:01, and yeah, that was you.
 - Tiny group? People can guess it was you. The page warns you.
 - 3 people vote and 2 of them talk, so they know the third one.
 - Everyone says yes, so everyone knows what you said. That's just maths.
@@ -100,7 +145,7 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 195 on the contract and server, 62 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 195 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
 ## Where to look
 
