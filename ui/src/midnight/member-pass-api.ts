@@ -76,8 +76,11 @@ export async function openPass(providers: MemberPassProviders, address: string, 
       }, 6, 7_000, [REFUSED, BUSY, "Voting is still open"]); // the chain's clock runs a few seconds behind ours
       return total !== undefined;
     },
-    invite: (code: Uint8Array) => again(() => call("invite", pureCircuits.inviteHash(code))),
-    /** Both say true if this was the second yes. */
+    /** All three say true if this was the second yes. */
+    invite: async (hash: Uint8Array) => {
+      await again(() => call("invite", hash, askUntil()));
+      return (await read()).invites.member(hash);
+    },
     remove: async (invite: Uint8Array) => {
       await again(() => call("remove", invite, askUntil()));
       return !(await read()).seats.member(invite);

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { keyFrom, requests, shortKey, whoAmI } from "./pass";
+import { inviteLink, inviteNews, keyFrom, requests, shortKey, whoAmI } from "./pass";
 import { createInitialPrivateState, pureCircuits, type Ledger } from "../midnight/contract";
 
 const b = (n: number) => new Uint8Array(32).fill(n);
@@ -10,7 +10,7 @@ const waits = <T,>([what, by]: [T, Uint8Array], until = LATER) => [what, { by, u
 const record = (removals: [Uint8Array, Uint8Array][] = [], swaps: [{ leaving: Uint8Array; coming: Uint8Array }, Uint8Array][] = [], until = LATER) => ({
   organisers: Object.assign([...keys], { member: (k: Uint8Array) => keys.some(same(k)) }),
   removals: removals.map((r) => waits(r, until)), swaps: swaps.map((r) => waits(r, until)), seats: { member: (h: Uint8Array) => h[0] === 9 },
-  members: { findPathForLeaf: () => undefined }, invites: { member: () => false },
+  members: { findPathForLeaf: () => undefined }, invites: { member: (h: Uint8Array) => h[0] === 5 },
 }) as unknown as Ledger;
 
 it("knows which organiser I am, also after moving to a new secret", () => {
@@ -22,8 +22,18 @@ it("knows which organiser I am, also after moving to a new secret", () => {
 });
 it("shows what waits for a second yes, and hides what can't happen any more", () => {
   const gone = pureCircuits.organiserKey(b(7)), coming = pureCircuits.organiserKey(b(6));
-  const l = record([[b(9), keys[0]!], [b(9), gone], [b(4), keys[0]!]], [[{ leaving: keys[2]!, coming }, keys[1]!], [{ leaving: gone, coming }, keys[1]!], [{ leaving: keys[0]!, coming: keys[1]! }, keys[2]!]]);
-  expect(requests(l)).toEqual([{ kind: "remove", invite: b(9), by: keys[0] }, { kind: "swap", leaving: keys[2], coming, by: keys[1] }]);
+  const l = record([[b(9), keys[0]!], [b(9), gone], [b(4), keys[0]!], [b(4), gone], [b(5), keys[0]!]], [[{ leaving: keys[2]!, coming }, keys[1]!], [{ leaving: gone, coming }, keys[1]!], [{ leaving: keys[0]!, coming: keys[1]! }, keys[2]!]]);
+  expect(requests(l)).toEqual([{ kind: "remove", invite: b(9), by: keys[0] }, { kind: "invite", invite: b(4), by: keys[0] }, { kind: "swap", leaving: keys[2], coming, by: keys[1] }]);
+});
+it("tells a guest that their invite still waits for a second organiser", () => {
+  const code = b(3), hash = pureCircuits.inviteHash(code), me = (l: Ledger) => whoAmI(createInitialPrivateState({ inviteCode: code }), l).inviteWaits;
+  expect([me(record([[hash, keys[0]!]])), me(record()), me(record([[hash, keys[0]!]], [], 1000n))]).toEqual([true, false, false]);
+});
+it("says if the new invite waits, works or was used", () => {
+  const link = inviteLink("https://x.test", b(3)), hash = pureCircuits.inviteHash(b(3)), yes = { member: same(hash) }, no = { member: () => false };
+  const news = (invites: object, seats: object) => inviteNews(link, { invites, seats } as unknown as Ledger);
+  expect(news(no, no)).toContain(`agrees to invite ${shortKey(hash)}`);
+  expect([news(yes, no), news(no, yes)]).toEqual(["This invite works now.", "Somebody joined with this invite."]);
 });
 it("hides a request that ran out", () => {
   const l = record([[b(9), keys[0]!]], [[{ leaving: keys[2]!, coming: pureCircuits.organiserKey(b(6)) }, keys[1]!]], 1000n);

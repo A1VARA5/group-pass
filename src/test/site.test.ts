@@ -112,7 +112,9 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
   });
 
   it('an organiser invites someone, who joins and checks in without paying', async () => {
-    const [organiser, member] = await Promise.all([person(), person()]);
+    const [organiser, member, second] = await Promise.all([person(), person(), person()]);
+    // Somebody makes the invite, a second organiser looks at it and agrees.
+    const agree = async () => { await second.getByRole('button', { name: /Agree to: New invite/ }).click(); await second.getByText('The invite works now.').waitFor(); };
     await organiser.goto(url);
     await organiser.getByText('No events yet').waitFor();
     await shots(organiser, '1-first-visit');
@@ -123,13 +125,20 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await organiser.getByLabel('New event').fill('Summer meetup');
     await organiser.getByRole('button', { name: 'Open event' }).click();
     await organiser.getByRole('heading', { name: 'Summer meetup' }).waitFor();
+    await enter(second, `#organiser=${Buffer.from(secondSecret).toString('hex')}`);
     await organiser.getByRole('button', { name: 'Make an invite' }).click();
+    await organiser.getByText('You asked. Now another organiser has to agree.').waitFor();
     const link = await organiser.getByLabel('Send this to one person').inputValue();
     await shots(organiser, '2-organiser');
     // Safari's engine drew this box white, with pale text nobody could read. No test noticed, only a look at the picture.
     expect(await organiser.getByLabel('Replace an organiser').evaluate((box) => getComputedStyle(box).appearance)).toBe('none');
 
     await enter(member, new URL(link).hash);
+    await member.getByText('waiting for a second organiser').waitFor();
+    expect(await member.getByRole('button', { name: 'Join' }).count()).toBe(0);
+    await shots(second, '2-agree');
+    await agree();
+    await organiser.getByText('This invite works now').waitFor();
     await member.getByRole('button', { name: 'Join' }).click();
     await member.getByRole('heading', { name: 'You are a member' }).waitFor();
     expect(new URL(member.url()).hash).toBe('');
@@ -154,8 +163,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     expect(await member.getByRole('button', { name: /Check in/ }).count()).toBe(0);
 
     // Votes are counted by two organisers, so all three get ready first.
-    const [second, third] = await Promise.all([person(), person()]);
-    await enter(second, `#organiser=${Buffer.from(secondSecret).toString('hex')}`);
+    const third = await person();
     await enter(third, `#organiser=${Buffer.from(thirdSecret).toString('hex')}`);
     expect(await organiser.getByLabel('New yes or no vote').count()).toBe(0);
     for (const p of [organiser, second, third]) {
@@ -165,7 +173,8 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     // It takes three votes before anything is counted, so two organisers join as members too.
     for (const p of [organiser, second]) {
       await organiser.getByRole('button', { name: 'Make an invite' }).click();
-      await organiser.getByText('The invite is ready.').waitFor();
+      await organiser.getByText('You asked. Now another organiser has to agree.').waitFor();
+      await agree();
       // They are connected already, so the link alone is enough.
       await p.goto(url + new URL(await organiser.getByLabel('Send this to one person').inputValue()).hash);
       await p.getByRole('button', { name: 'Join' }).click();

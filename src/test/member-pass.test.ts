@@ -61,6 +61,8 @@ describe(`Member pass (${network})`, () => {
     const made = await roomyTx(free, options(who, circuitId, args, at) as unknown as RoomyOptions);
     return (await lockWithoutFee(member, (await free.proofProvider.proveTx(made as never)).serialize())).serialize();
   };
+  /** One organiser asks, another agrees. */
+  const invite = async (code: Uint8Array) => { for (const who of ['organiser', 'second']) await call(who, 'invite', pureCircuits.inviteHash(code), askUntil()); };
   const deploy = async () => {
     const d = await deployContract(rich as Ledger9ContractProviders<Contract>, {
       compiledContract: CompiledMemberPassContract, privateStateId: 'deployer',
@@ -95,7 +97,11 @@ describe(`Member pass (${network})`, () => {
     await be('organiser', createMemberPassPrivateState({ organiserSecret }));
     await be('second', createMemberPassPrivateState({ organiserSecret: secondSecret }));
     await be('member', createMemberPassPrivateState({ inviteCode }));
-    await call('organiser', 'invite', pureCircuits.inviteHash(inviteCode));
+    const hash = pureCircuits.inviteHash(inviteCode);
+    await call('organiser', 'invite', hash, askUntil());
+    expect(await reason(call('member', 'join'))).toContain('This invite is not valid or was already used'); // one organiser is not enough
+    expect(await reason(call('organiser', 'invite', hash, askUntil()))).toContain('You already asked');
+    await call('second', 'invite', hash, askUntil());
     await call('organiser', 'setEvent', MEETUP, true);
     await call('member', 'join');
     // Two check ins, both finished before either is paid for: the classic double spend.
@@ -119,7 +125,7 @@ describe(`Member pass (${network})`, () => {
     const people = ['anna', 'ben'];
     for (const who of people) {
       const code = randomSecret();
-      await call('organiser', 'invite', pureCircuits.inviteHash(code));
+      await invite(code);
       await be(who, createMemberPassPrivateState({ inviteCode: code }));
       await call(who, 'join');
     }
@@ -138,7 +144,7 @@ describe(`Member pass (${network})`, () => {
     const LATER = new TextEncoder().encode('later'.padEnd(32, '\0'));
     const codes = { cara: randomSecret(), dan: randomSecret() };
     for (const [who, code] of Object.entries(codes)) {
-      await call('organiser', 'invite', pureCircuits.inviteHash(code));
+      await invite(code);
       await be(who, createMemberPassPrivateState({ inviteCode: code }));
       await call(who, 'join');
     }
@@ -161,7 +167,7 @@ describe(`Member pass (${network})`, () => {
     for (const who of ['organiser', 'second', 'third']) await call(who, 'getReady');
     for (const who of ['eve', 'finn', 'gail', 'hana']) {
       const code = randomSecret();
-      await call('organiser', 'invite', pureCircuits.inviteHash(code));
+      await invite(code);
       await be(who, createMemberPassPrivateState({ inviteCode: code }));
       await call(who, 'join');
     }
@@ -236,12 +242,12 @@ describe(`Member pass (${network})`, () => {
     const fresh = randomSecret(), key = pureCircuits.organiserKey;
     await be('thief', createMemberPassPrivateState({ organiserSecret: thirdSecret }));
     await be('fresh', createMemberPassPrivateState({ organiserSecret: fresh }));
-    const ready = await prepare('thief', 'invite', [randomSecret()]);
+    const ready = await prepare('thief', 'invite', [randomSecret(), askUntil()]);
     await call('organiser', 'swapOrganiser', key(thirdSecret), key(fresh), askUntil());
     await call('second', 'swapOrganiser', key(thirdSecret), key(fresh), askUntil());
     expect(await reason(askToPay(url, ready))).toContain('did not accept');
-    expect(await reason(call('thief', 'invite', randomSecret()))).toContain('Only an organiser can do this');
-    await call('fresh', 'invite', randomSecret());
+    expect(await reason(call('thief', 'invite', randomSecret(), askUntil()))).toContain('Only an organiser can do this');
+    await call('fresh', 'invite', randomSecret(), askUntil());
     expect((await read()).organisers.size()).toBe(3n);
   });
 

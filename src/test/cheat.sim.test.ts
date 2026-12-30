@@ -84,13 +84,15 @@ describe('an app with every check taken out', () => {
   it('can not act as an organiser, or be two of them', async () => {
     const g = await start();
     const [a, b, c] = g.bosses, friend = boss();
-    for (const [circuit, ...args] of [['invite', name('x')], ['setEvent', name('x'), true], ['setEvent', MEETUP, false], ['getReady'], ['openVote', name('x'), CLOSES, g.KEYS]] as [string, ...unknown[]][]) await no(g.by(friend, circuit, ...args));
+    for (const [circuit, ...args] of [['invite', name('x'), CLOSES], ['setEvent', name('x'), true], ['setEvent', MEETUP, false], ['getReady'], ['openVote', name('x'), CLOSES, g.KEYS]] as [string, ...unknown[]][]) await no(g.by(friend, circuit, ...args));
     await no(g.ask(friend, 'remove', inviteOf(g.people[0]!)));
     await no(g.by(a, 'openVote', name('x'), CLOSES, [keyOf(a), keyOf(a), keyOf(b)]));
     await g.ask(a, 'swapOrganiser', keyOf(c), keyOf(friend));
     await no(g.ask(a, 'swapOrganiser', keyOf(c), keyOf(friend)));
     await g.ask(a, 'remove', inviteOf(g.people[0]!));
     await no(g.ask(a, 'remove', inviteOf(g.people[0]!)));
+    await g.ask(a, 'invite', name('x'));
+    await no(g.ask(a, 'invite', name('x')));
   });
   it('can not join with a made up invite', async () => {
     const g = await start();

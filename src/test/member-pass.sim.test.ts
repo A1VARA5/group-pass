@@ -22,10 +22,14 @@ const deploy = (changed: Partial<typeof witnesses> = {}) =>
   });
 type World = Awaited<ReturnType<typeof deploy>>;
 
+/** Two organisers, because one alone only asks. */
+async function invite(sim: World, hash: Uint8Array) {
+  for (const who of [ORGANISER, SECOND]) { sim.privateState = who; await sim.call('invite', hash, askUntil()); }
+}
+
 async function addMember(sim: World): Promise<MemberPassPrivateState> {
   const inviteCode = randomSecret();
-  sim.privateState = ORGANISER;
-  await sim.call('invite', pureCircuits.inviteHash(inviteCode));
+  await invite(sim, pureCircuits.inviteHash(inviteCode));
   const person = createMemberPassPrivateState({ inviteCode });
   sim.privateState = person;
   await sim.call('join');
@@ -69,7 +73,7 @@ describe('cheating', () => {
   it('nobody else can invite or open events, even with their own organiser secret', async () => {
     const sim = await deploy();
     sim.privateState = createMemberPassPrivateState({ organiserSecret: randomSecret() });
-    await expectRejects(() => sim.call('invite', randomSecret()), 'Only an organiser can do this');
+    await expectRejects(() => sim.call('invite', randomSecret(), askUntil()), 'Only an organiser can do this');
     await expectRejects(() => sim.call('setEvent', MEETUP, true), 'Only an organiser can do this');
     expect(sim.ledger().invites.size()).toBe(0n);
   });
@@ -83,7 +87,7 @@ describe('cheating', () => {
   it('the public invite hash is not an invite', async () => {
     const sim = await deploy();
     const hash = pureCircuits.inviteHash(randomSecret());
-    await sim.call('invite', hash);
+    await invite(sim, hash);
     sim.privateState = createMemberPassPrivateState({ inviteCode: hash });
     await expectRejects(() => sim.call('join'), 'This invite is not valid or was already used');
   });
@@ -115,8 +119,8 @@ describe('cheating', () => {
   it('the same invite can not be added twice', async () => {
     const sim = await deploy();
     const hash = pureCircuits.inviteHash(randomSecret());
-    await sim.call('invite', hash);
-    await expectRejects(() => sim.call('invite', hash), 'This invite already exists');
+    await invite(sim, hash);
+    await expectRejects(() => sim.call('invite', hash, askUntil()), 'This invite already exists');
   });
 
   // These two rewrite the cheater's own code, so only the contract can stop them.
@@ -208,7 +212,7 @@ describe('removing a member', () => {
     const sim = await deploy();
     const person = await addMember(sim);
     sim.privateState = ORGANISER;
-    await expectRejects(() => sim.call('invite', inviteOf(person)), 'Someone already joined with this invite');
+    await expectRejects(() => sim.call('invite', inviteOf(person), askUntil()), 'Someone already joined with this invite');
   });
 });
 
@@ -258,7 +262,7 @@ describe('closing an event', () => {
 it('the same person at the same event name in two groups leaves two different stamps', async () => {
   const MEETUP = name('Meetup'), [one, two] = [await group(1), await group(1)];
   const here = one.people[0]!, there = { ...here, inviteCode: randomSecret() }; // same secret, on purpose
-  await two.by(two.bosses[0], 'invite', inviteOf(there));
+  for (const b of [two.bosses[0], two.bosses[1]]) await two.ask(b, 'invite', inviteOf(there));
   await two.by(there, 'join');
   const stamps = [];
   for (const [g, who] of [[one, here], [two, there]] as const) {

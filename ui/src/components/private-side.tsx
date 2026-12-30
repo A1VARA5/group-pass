@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { validatePassword } from "@midnightntwrk/midnight-js-utils";
 import { useWallet } from "@/hooks/use-wallet";
-import { checkedIn, endsAfter, eventId, events, inviteFrom, inviteLink, iVoted, keyFrom, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Settings } from "@/lib/pass";
+import { checkedIn, endsAfter, eventId, events, inviteFrom, inviteLink, inviteNews, iVoted, keyFrom, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Request, type Settings } from "@/lib/pass";
 import { pureCircuits, type Ledger } from "@/midnight/contract";
 import { openPass, type Pass } from "@/midnight/member-pass-api";
 import { useMidnightProviders } from "@/providers/midnight-providers";
@@ -112,7 +112,11 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
   const waiting = requests(record);
   const ready = Number(record.ready.size());
   const open = events(record).filter((e) => e.open);
-  const ASKED = "You asked. Now another organiser has to agree.";
+  const ASKED = "You asked. Now another organiser has to agree.", INVITED = "The invite works now. It works once.";
+  const about = (r: Request): { what: string; yes: () => Promise<boolean>; done: string } =>
+    r.kind === "invite" ? { what: `New invite ${shortKey(r.invite)}`, yes: () => pass.invite(r.invite), done: INVITED }
+    : r.kind === "remove" ? { what: `Remove the member with invite ${shortKey(r.invite)}`, yes: () => pass.remove(r.invite), done: "They are no longer a member." }
+    : { what: `Replace organiser ${shortKey(r.leaving)} with ${shortKey(r.coming)}`, yes: () => pass.swapOrganiser(r.leaving, r.coming), done: "The new organiser is in." };
   const polls = votes(record).map((v) => ({ ...v, voted: iVoted(pass.state, v.id, address, record), seat: mySeat(pass.state, v.id, record) }));
 
   const run = useCallback(async (what: string, job: () => Promise<unknown>, done: string, notYet?: string) => {
@@ -134,8 +138,8 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
     setCopied(false);
     const link = inviteLink(window.location.origin, code);
     // If nobody knows whether it landed, show the link anyway. An invite that works and that nobody can see is worse.
-    const make = () => pass.invite(code).catch((e: unknown) => { if (plainReason(e) === LOST) setInvite(link); throw e; });
-    if (await run("invite", make, "The invite is ready. It works once.")) setInvite(link);
+    const make = () => pass.invite(pureCircuits.inviteHash(code)).catch((e: unknown) => { if (plainReason(e) === LOST) setInvite(link); throw e; });
+    if (await run("invite", make, INVITED, ASKED)) setInvite(link);
   }
   async function openEvent(e: FormEvent) {
     e.preventDefault();
@@ -192,7 +196,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
       ) : !me.organiser && (
         <div className="step">
           <h2>You are not a member yet</h2>
-          <p>{pass.state.inviteCode ? "Your invite was already used or is not on the chain yet. Ask an organiser for a new one." : "Ask an organiser for an invite link and open it in this browser."}</p>
+          <p>{me.inviteWaits ? "Your invite is waiting for a second organiser to agree. Keep this page open, it changes by itself." : pass.state.inviteCode ? "Your invite was already used or is not on the chain yet. Ask an organiser for a new one." : "Ask an organiser for an invite link and open it in this browser."}</p>
         </div>
       )}
 
@@ -229,23 +233,23 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
       {me.organiser && (
         <div className="step">
           <h2>You are an organiser</h2>
-          <p>There are three of you, and you are <code>{shortKey(me.organiser)}</code>. Two have to agree before anyone is removed or replaced. A request runs out after six days.</p>
+          <p>There are three of you, and you are <code>{shortKey(me.organiser)}</code>. Two have to agree before anyone is invited, removed or replaced. A request runs out after six days.</p>
           {waiting.length > 0 && (
             <ul className="mine" aria-label="Waiting for a second organiser">
               {waiting.map((r) => {
-                const what = r.kind === "remove" ? `Remove the member with invite ${shortKey(r.invite)}` : `Replace organiser ${shortKey(r.leaving)} with ${shortKey(r.coming)}`;
+                const { what, yes, done } = about(r);
                 return (
                   <li key={what}>
                     <span>{what}. Asked by {sameKey(me.organiser, r.by) ? "you" : shortKey(r.by)}.</span>
                     {sameKey(me.organiser, r.by) ? <strong>Waiting for another organiser</strong> : (
-                      <button disabled={busy !== null} onClick={() => void run(what, () => r.kind === "remove" ? pass.remove(r.invite) : pass.swapOrganiser(r.leaving, r.coming), r.kind === "remove" ? "They are no longer a member." : "The new organiser is in.", ASKED)}>Agree<span className="hidden"> to: {what}</span></button>
+                      <button disabled={busy !== null} onClick={() => void run(what, yes, done, ASKED)}>Agree<span className="hidden"> to: {what}</span></button>
                     )}
                   </li>
                 );
               })}
             </ul>
           )}
-          {waiting.some((r) => !sameKey(me.organiser, r.by)) && <p>Call the other organiser before you agree. If their link was stolen, this could be the thief asking.</p>}
+          {waiting.some((r) => !sameKey(me.organiser, r.by)) && <p>Call the other organiser before you agree, and ask who an invite is for. If their link was stolen, this could be the thief asking. Fake members can vote too.</p>}
           <form className="row" onSubmit={(e) => void openEvent(e)}>
             <label>New event
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Summer meetup" />
@@ -285,7 +289,8 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
               <button disabled={busy !== null || !question.trim()}>{busy === "vote" ? "Opening" : "Open vote"}</button>
             </form>
           )}
-          <button disabled={busy !== null} onClick={() => void newInvite()}>{busy === "invite" ? "Making the invite" : "Make an invite"}</button>
+          <button disabled={busy !== null} onClick={() => void newInvite()}>{busy === "invite" ? "Asking" : "Make an invite"}</button>
+          {invite && <p>{inviteNews(invite, record)}</p>}
           {invite && (
             <div className="row">
               <label>Send this to one person, and keep a copy in case you need to remove them

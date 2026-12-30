@@ -1,6 +1,7 @@
 // Twenty people do the same thing at the same moment. The last one's call was made before the other 19 landed.
 import { ChargedState, CostModel, LedgerParameters, partitionTranscripts, PreTranscript, QueryContext, StateValue, type AlignedValue, type Transcript } from '@midnightntwrk/ledger-v9';
 import { expect, it } from 'vitest';
+import { askUntil } from '../../contract/count.js';
 import { ROOM, withRoom } from '../../contract/roomy.js';
 import { createMemberPassPrivateState, randomSecret } from '../../contract/witnesses.js';
 import { group, inviteOf, name, type Person } from './group.js';
@@ -47,12 +48,14 @@ it('a call still fits its budget after 20 others went first', async () => {
     if (failed) tooSmall.push(what);
     await job(late, OTHERS);
   };
-  await crowd('invite', (p) => go(g.bosses[0], ['invite', inviteOf(p)]));
+  const until = askUntil();
+  await crowd('ask to invite', (p) => go(g.bosses[0], ['invite', inviteOf(p), until]));
+  await crowd('agree to invite', (p) => go(g.bosses[1], ['invite', inviteOf(p), until]));
   await go(g.bosses[0], ['setEvent', PARTY, true]);
   await crowd('join', (p) => go(p, ['join']));
   await crowd('checkIn', (p) => go(p, ['checkIn', PARTY]));
   await g.allReady();
   await g.openVote(PIZZA, BigInt(Math.floor(Date.now() / 1000) + 9_999));
   await crowd('cast', (p, i) => go(p, ['cast', PIZZA, true, BigInt(i === OTHERS ? 15 : i % 15)])); // the same box is another story, see again.ts
-  expect(tooSmall).toEqual(['invite', 'join', 'checkIn', 'cast']); // without the room, none of them would get in
+  expect(tooSmall).toEqual(['ask to invite', 'agree to invite', 'join', 'checkIn', 'cast']); // without the room, none of them would get in
 }, 60_000);

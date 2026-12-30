@@ -25,7 +25,7 @@ export async function group(members = 0, { lies = {}, Rules = Contract }: { lies
   };
   const newMember = async (): Promise<Person> => {
     const person = createMemberPassPrivateState({ inviteCode: randomSecret() });
-    await by(bosses[0], 'invite', inviteOf(person));
+    for (const b of [bosses[0], bosses[1]]) await by(b, 'invite', inviteOf(person), askUntil());
     await by(person, 'join');
     return person;
   };
@@ -34,7 +34,7 @@ export async function group(members = 0, { lies = {}, Rules = Contract }: { lies
   const read = () => sim.ledger();
   return {
     sim, by, read, bosses, people, newMember, KEYS,
-    ask: (who: Person, circuit: 'remove' | 'swapOrganiser', ...args: unknown[]) => by(who, circuit, ...args, askUntil()),
+    ask: (who: Person, circuit: 'invite' | 'remove' | 'swapOrganiser', ...args: unknown[]) => by(who, circuit, ...args, askUntil()),
     allReady: async () => { for (const b of bosses) await by(b, 'getReady'); },
     openVote: (id: Uint8Array, ends: bigint) => by(bosses[0], 'openVote', id, ends, KEYS),
     help: async (id: Uint8Array, seat: number) =>

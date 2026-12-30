@@ -46,6 +46,14 @@ export function inviteFrom(pasted: string): Uint8Array {
   return code;
 }
 
+/** What to tell the organiser about the link they just made. */
+export function inviteNews(link: string, l: Ledger): string {
+  const hash = pureCircuits.inviteHash(inviteFrom(link));
+  if (l.seats.member(hash)) return "Somebody joined with this invite.";
+  if (l.invites.member(hash)) return "This invite works now.";
+  return `Copy the link now, this page shows it once. It starts working when another organiser agrees to invite ${shortKey(hash)}.`;
+}
+
 /** The public code of an organiser. A secret link must never pass for one. */
 export function keyFrom(pasted: string): Uint8Array {
   const text = pasted.trim();
@@ -56,21 +64,22 @@ export const keyText = (key: Uint8Array) => hex(key);
 export const shortKey = (key: Uint8Array) => hex(key).slice(0, 8);
 export const sameKey = (a: Uint8Array | undefined, b: Uint8Array) => a !== undefined && hex(a) === hex(b);
 
-export type Request = { kind: "remove"; invite: Uint8Array; by: Uint8Array } | { kind: "swap"; leaving: Uint8Array; coming: Uint8Array; by: Uint8Array };
-/** What one organiser asked for and a second one has to agree to. The contract ignores the ones left out here. */
+export type Request = { kind: "invite"; invite: Uint8Array; by: Uint8Array } | { kind: "remove"; invite: Uint8Array; by: Uint8Array } | { kind: "swap"; leaving: Uint8Array; coming: Uint8Array; by: Uint8Array };
+/** What one organiser asked for and a second one has to agree to. The contract ignores the ones left out here. Invites and removals wait in one list: an invite somebody used can only be a removal. */
 export const requests = (l: Ledger, now = Date.now()): Request[] => [
-  ...[...l.removals].filter(([invite, { by, until }]) => l.organisers.member(by) && now / 1000 < until && l.seats.member(invite)).map(([invite, { by }]): Request => ({ kind: "remove", invite, by })),
+  ...[...l.removals].filter(([invite, { by, until }]) => l.organisers.member(by) && now / 1000 < until && !l.invites.member(invite)).map(([invite, { by }]): Request => ({ kind: l.seats.member(invite) ? "remove" : "invite", invite, by })),
   ...[...l.swaps].filter(([s, { by, until }]) => l.organisers.member(by) && now / 1000 < until && l.organisers.member(s.leaving) && !l.organisers.member(s.coming)).map(([s, { by }]): Request => ({ kind: "swap", ...s, by })),
 ];
 
-export type Me = { member: boolean; organiser: Uint8Array | undefined; inviteWorks: boolean };
+export type Me = { member: boolean; organiser: Uint8Array | undefined; inviteWorks: boolean; inviteWaits: boolean };
 
 export function whoAmI(state: MemberPassPrivateState, l: Ledger): Me {
-  const secret = activeOrganiserSecret(state, l);
+  const secret = activeOrganiserSecret(state, l), invite = state.inviteCode && pureCircuits.inviteHash(state.inviteCode);
   return {
     member: l.members.findPathForLeaf(pureCircuits.envelopeFor(state.secret, state.randomness)) !== undefined,
     organiser: secret && pureCircuits.organiserKey(secret),
-    inviteWorks: state.inviteCode !== undefined && l.invites.member(pureCircuits.inviteHash(state.inviteCode)),
+    inviteWorks: invite !== undefined && l.invites.member(invite),
+    inviteWaits: requests(l).some((r) => r.kind === "invite" && sameKey(invite, r.invite)),
   };
 }
 

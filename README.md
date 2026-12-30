@@ -99,6 +99,8 @@ Now every pair has its own random number and its own lock. If you do any crypto 
 
 **2 minutes to vote wasn't 2 minutes.** I tried it with my own wallet and missed my own vote. The clock started when I pressed the button, then signing and waiting for the block ate half of it. The robots were quick enough, so no test ever said a word. Now there's a spare minute, and the shortest one on the page is 5.
 
+**One organiser could make up members.** Invite two fake friends, vote with both, wait for one real person, and you know what they said. It was in my list of things I can't hide, and that was lazy, because I could stop it. Now one organiser asks for an invite and a different one says yes. It's slower for a big event, somebody has to press yes for every guest. I'd still take it.
+
 **A phone with a fast clock could never vote.** The chain takes a call that ends within an hour, but it counts from its own clock. I used the full hour, so a phone running a few minutes fast could be refused every single time. Now it's half an hour, so there's room for a wrong clock.
 
 **A space got past my server.** The page reads the chain through my server, and it should only read our own contract. My check looked for `$address`. Write `$ address` and it means the same thing, but the check didn't see it. So anyone could use up my key for their own app. Check the same text you read.
@@ -136,10 +138,10 @@ What I haven't done: a room full of real people, and anyone smarter than me atta
 
 ## What it can't hide
 
-- Whoever sent you the invite knows you're a member. They just can't see what you do after that.
+- Whoever sent you the invite knows you're a member, and so does the organiser who said yes to it. They just can't see what you do after that.
 - Everyone sees when a check in or a vote happened. Walk in alone at 7 and check in at 7:01, and yeah, that was you.
 - Tiny group? People can guess it was you. The page warns you.
-- 3 people vote and 2 of them talk, so they know the third one. One organiser can do that alone: invite two fake members, vote with both, and wait for a third.
+- 3 people vote and 2 of them talk, so they know the third one. An organiser could do that with two fake members, so every invite needs a second organiser to say yes. If they say yes without asking who it's for, that doesn't help.
 - Everyone says yes, so everyone knows what you said. That's just maths.
 - Two organisers together can open one vote whenever they want. They get an answer and no name, but if they know when you voted they know it's yours.
 - You can prove to somebody how you voted, so it won't stop people buying votes.
@@ -159,7 +161,7 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 215 on the contract and server, 63 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 222 on the contract and server, 65 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
 `npm audit` will complain about 23 things, none of them high. Most come in with Midnight's own wallet packages. Don't run `npm audit fix --force`, it throws out the Midnight tool this runs on and puts in a really old one.
 

@@ -133,12 +133,21 @@ circuit pathOf(envelope: Bytes<32>): MerkleTreePath<16, Bytes<32>> {
 
 // ---- What people can do ----
 
-export circuit invite(hash: Bytes<32>): [] {
-  anOrganiser();
-  assert(!invites.member(disclose(hash)), "This invite already exists");
+// The first organiser asks, a different one agrees by calling it too. Alone, one could invite two fake friends and vote as three people.
+// It waits in the same list as a removal. They can't be mixed up: this one needs an invite nobody used, remove needs a used one.
+export circuit invite(hash: Bytes<32>, until: Uint<64>): [] {
+  const who = anOrganiser();
+  const code = disclose(hash);
+  assert(!invites.member(code), "This invite already exists");
   // A second person on the same invite would hide the first one from remove.
-  assert(!seats.member(disclose(hash)), "Someone already joined with this invite");
-  invites.insert(disclose(hash));
+  assert(!seats.member(code), "Someone already joined with this invite");
+  if (!removals.member(code) || !stillWaiting(removals.lookup(code))) {
+    removals.insert(code, ask(who, disclose(until)));
+    return;
+  }
+  assert(removals.lookup(code).by != who, "You already asked. Another organiser has to agree");
+  removals.remove(code);
+  invites.insert(code);
 }
 
 // Opens an event, or closes it for good. The number of people stays. The stamps go, so the public record doesn't grow forever.

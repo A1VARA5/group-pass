@@ -21,7 +21,9 @@ beforeAll(async () => {
     const fresh = () => Object.assign(new QueryContext(new ChargedState(StateValue.decode(state)), g.sim.address), { block });
     calls.set(label, { circuit, proof: callProofDataTrace.at(-1), fresh });
   };
-  await keep('invite', a, 'invite', inviteOf(guest));
+  const until = BigInt(NOW + 3000);
+  await keep('ask to invite', a, 'invite', inviteOf(guest), until);
+  await keep('agree to invite', b, 'invite', inviteOf(guest), until);
   await keep('join', guest, 'join');
   await keep('open an event', a, 'setEvent', MEETUP, true);
   await keep('checkIn', g.people[0]!, 'checkIn', MEETUP);
@@ -31,7 +33,6 @@ beforeAll(async () => {
   await keep('openVote', a, 'openVote', PIZZA, CLOSES, g.KEYS);
   for (const p of g.people.slice(1)) await g.by(p, 'cast', PIZZA, false, 1n);
   await keep('cast', g.people[0]!, 'cast', PIZZA, true, 1n);
-  const until = BigInt(NOW + 5000);
   await keep('ask to remove', a, 'remove', inviteOf(guest), until);
   await keep('agree to remove', b, 'remove', inviteOf(guest), until);
   await keep('ask to replace', a, 'swapOrganiser', keyOf(c), keyOf(fresh), until);
@@ -74,9 +75,9 @@ function changed(proof: any, at: (string | number)[]): any {
 
 /** The circuit's own ways to refuse. Any other error means the test broke the call, and that would prove nothing. */
 const SAYS_NO = /^(Public transcript input mismatch|Failed direct assertion|Failed to decode .* as JubjubPoint|The encoded value of type JubjubPoint is not in canonical form)/;
-const KINDS = ['invite', 'join', 'open an event', 'checkIn', 'close an event', 'getReady', 'openVote', 'cast', 'ask to remove', 'agree to remove', 'ask to replace', 'agree to replace', 'first part of a count', 'second part of a count'];
+const KINDS = ['ask to invite', 'agree to invite', 'join', 'open an event', 'checkIn', 'close an event', 'getReady', 'openVote', 'cast', 'ask to remove', 'agree to remove', 'ask to replace', 'agree to replace', 'first part of a count', 'second part of a count'];
 /** The contract doesn't look at these, so any number is fine. The second yes keeps the first one's end, and the first part of a count has no total yet. */
-const IGNORED: Record<string, string[]> = { 'agree to remove': ['input.value.1'], 'agree to replace': ['input.value.2'], 'first part of a count': ['input.value.2'] };
+const IGNORED: Record<string, string[]> = { 'agree to invite': ['input.value.1'], 'agree to remove': ['input.value.1'], 'agree to replace': ['input.value.2'], 'first part of a count': ['input.value.2'] };
 
 describe.each(KINDS)('a finished call: %s', (label) => {
   it('the circuit refuses it with any one value changed', async () => {
