@@ -4,7 +4,7 @@
 // lists are a bit longer, ours needs a bit more, and the chain refuses it (error 104, "ran out of gas budget").
 // With 20 people in the same minute most of them were refused. The numbers below come from
 // src/test/room.sim.test.ts, which lets 20 others go first. They only make the fee a little higher.
-import { createUnprovenCallTx, submitTx, TxFailedError } from '@midnightntwrk/midnight-js-contracts';
+import { createUnprovenCallTx, submitTx } from '@midnightntwrk/midnight-js-contracts';
 import { communicationCommitmentRandomness, ContractCallPrototype, ContractState, Intent, Transaction, type RunningCost, type Transcript } from '@midnightntwrk/midnight-js-protocol/v9';
 import { encodeContractKeyLocation, hashVerifierKey, LedgerTransaction, SucceedEntirely } from '@midnightntwrk/midnight-js-types';
 
@@ -20,6 +20,11 @@ export const TTL_SECONDS = 1800;
  */
 export const expiry = (now: number): Date => new Date(Math.ceil((now + 1_200_000) / 600_000) * 600_000);
 
+/** A block comes every few seconds, so after this long something is wrong. */
+export const LONGEST_WAIT_MS = 180_000;
+/** Nobody knows if it landed. Never tried again by itself, because the first one may still count. */
+export const LOST = "We lost the connection halfway. It may still have worked, so wait a minute and look at this page again before you retry.";
+
 const atLeast0 = (n: bigint) => (n < 0n ? 0n : n);
 type Part = { gas: RunningCost };
 export const withRoom = <T extends Part>(part: T, room: RunningCost = ROOM): T => ({
@@ -30,7 +35,7 @@ export const withRoom = <T extends Part>(part: T, room: RunningCost = ROOM): T =
   },
 });
 
-export type RoomyOptions = { compiledContract: unknown; contractAddress: string; privateStateId: string; circuitId: string; args: readonly unknown[] };
+export type RoomyOptions = { compiledContract: unknown; contractAddress: string; privateStateId: string; circuitId: string; args: readonly unknown[]; /** Runs when the call is made and nothing has left yet. */ beforeSend?: () => Promise<void> };
 
 /** The call, not proven yet. Only for a contract that moves no coins, like ours: those would need more than this. */
 export async function roomyTx(providers: any, options: RoomyOptions) {
@@ -53,8 +58,16 @@ export async function roomyTx(providers: any, options: RoomyOptions) {
 
 /** The same as submitCallTx, for a contract that never changes its private state in a call, like ours. */
 export async function roomyCall(providers: any, options: RoomyOptions) {
-  const { contractAddress, circuitId } = options;
-  const record = await submitTx(providers, { unprovenTx: await roomyTx(providers, options) as never, circuitId: circuitId as never });
-  if (record.status !== SucceedEntirely) throw new TxFailedError('call' as never, record as never, { contractAddress, circuitId } as never);
+  const { circuitId } = options;
+  const { beforeSend, ...rest } = options, unprovenTx = await roomyTx(providers, rest);
+  await beforeSend?.();
+  // Once it's paid, an error only means that we didn't see what happened. The page has to say that, and not that it failed.
+  let paid = false;
+  const midnightProvider = Object.create(providers.midnightProvider ?? null, { submitTx: { value: async (tx: unknown) => { const id = await providers.midnightProvider.submitTx(tx); paid = true; return id; } } });
+  // Without an end it waits for a call that never shows up until somebody closes the page.
+  const publicDataProvider = Object.create(providers.publicDataProvider ?? null, { watchForTxData: { value: (id: unknown) => providers.publicDataProvider.watchForTxData(id, { maxWaitMs: LONGEST_WAIT_MS }) } });
+  const record = await submitTx({ ...providers, midnightProvider, publicDataProvider }, { unprovenTx: unprovenTx as never, circuitId: circuitId as never }).catch((cause: unknown) => { throw paid ? new Error(LOST, { cause }) : cause; });
+  // Not Midnight.js's own error: that one has the record in its message, so an indexer could answer with "You already voted" as the hash and the page would say so.
+  if (record.status !== SucceedEntirely) throw Object.assign(new Error('The call is in a block and failed there'), { code: 'MIDNIGHT_JS_C_TX_FAILED' });
   return { public: record };
 }

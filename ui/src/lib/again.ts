@@ -3,8 +3,8 @@ export const REFUSED = "The network did not accept this. Nothing was charged to 
 export const BUSY = "Very busy, please try again in a minute";
 /** The proof server takes 10 waiting jobs and then says no. Nothing was sent yet, so waiting is always safe. */
 export const PROOFS_FULL = /queue full|code="429"/i;
-/** Nobody knows if it landed. Never tried again by itself, because the first one may still count. */
-export const LOST = "We lost the connection halfway. It may still have worked, so wait a minute and look at this page again before you retry.";
+import { LOST } from "../../../contract/roomy.js";
+export { LOST };
 
 /** Longer every time and never the same for two people. With 20 at once a fixed wait only moves the crowd. */
 export const pause = (tried: number, waitMs: number, luck = Math.random()): number => waitMs * tried * (0.5 + luck);
@@ -18,9 +18,11 @@ export const pause = (tried: number, waitMs: number, luck = Math.random()): numb
  * because our contract never uses kernel.checkpoint(), so that is safe to try again too.
  */
 export async function again<T>(job: () => Promise<T>, tries = 6, waitMs = 7_000, when = [REFUSED, BUSY]): Promise<T> {
+  let left = false;
   for (let tried = 1; ; tried++) {
     try { return await job(); } catch (error) {
-      if (tried >= tries || !says(error, when)) throw error;
+      if (tried >= tries || !says(error, when)) throw left ? new OneLeftBefore("", { cause: error }) : error;
+      left ||= everything(error).some((e) => (e as unknown) instanceof ServerSaidNo || e.code === LANDED_AND_FAILED);
       await new Promise((r) => setTimeout(r, pause(tried, waitMs))); // about a block, so the new record is there
     }
   }
@@ -40,9 +42,20 @@ export function everything(error: unknown): Record<string, unknown>[] {
   return [...all];
 }
 
+/** What our server can say about a call. Its words never decide anything else: with a text of its own it could make the page say that a person's wallet refused. */
+export const SERVER_SAYS = [LOST, REFUSED, BUSY, "Too many tries, please wait an hour", "The free limit for today is used up", "This took too long, please try again"];
+export const NOT_SENT = "Our server didn't send this call";
+/** The server has the finished call by then, and it's good for about half an hour. A no from it is only its word. */
+export const LATER = "It could still go through in the next half hour.";
+export class ServerSaidNo extends Error {}
+/** The last try failed, but one before it had already left. So whatever this one says, that one can still count. */
+export class OneLeftBefore extends Error {}
+export const EARLIER = "An earlier try could still go through in the next half hour.";
+
 const LANDED_AND_FAILED = "MIDNIGHT_JS_C_TX_FAILED";
 
 function says(error: unknown, when: string[]): boolean {
   const all = everything(error);
+  if (all.some((e) => String(e.message).includes(LOST))) return false; // whatever else it says, that one may have landed
   return all.some((e) => { const m = String(e.message); return e.code === LANDED_AND_FAILED || PROOFS_FULL.test(m) || when.some((w) => m.includes(w)); });
 }

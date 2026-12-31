@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import pino from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
+import { BLOCK_TIME } from '../../contract/block-time.js';
 import { createApp, type AppOptions } from '../server/app.js';
 import { allowed, clean, known } from '../server/indexer.js';
 import { Limits } from '../server/rules.js';
@@ -46,6 +47,12 @@ it('passes on what the page asks, and nothing extra', async () => {
   expect(await r.json()).toEqual({ data: { ok: 1 } });
   expect(seen[0]!.url).toContain(KEY);
   expect(seen[0]!.body).toEqual({ operationName: 'CONTRACT_STATE_QUERY', query, variables: { address: OURS } });
+});
+
+it('passes on the one question of our own, and no other', async () => {
+  expect((await post({ operationName: 'BLOCK_TIME_QUERY', query: BLOCK_TIME, variables: {} })).status).toBe(200);
+  expect(seen.at(-1)!.body).toEqual({ operationName: 'BLOCK_TIME_QUERY', query: BLOCK_TIME, variables: {} });
+  expect((await post({ query: BLOCK_TIME.replace('timestamp', 'timestamp hash') })).status).toBe(403);
 });
 
 it('the key never reaches a visitor or a log, also when the indexer fails', async () => {

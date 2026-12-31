@@ -25,7 +25,7 @@ beforeEach(() => { borrowed = stolen = undefined; });
 const start = async (members = 1) => {
   const g = await group(members, { Rules, lies: {
     memberPath: (ctx, envelope) => witnesses.memberPath(ctx, borrowed ?? envelope),
-    countingSecret: (ctx, key) => (stolen ? [ctx.privateState, stolen] : witnesses.countingSecret(ctx, key)),
+    countingSecret: (ctx, id, key) => (stolen ? [ctx.privateState, stolen] : witnesses.countingSecret(ctx, id, key)),
   } });
   await g.allReady();
   await g.openVote(PIZZA, CLOSES);

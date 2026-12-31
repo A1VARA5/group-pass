@@ -74,7 +74,7 @@ it('lets payments land side by side, so nobody waits for a block that is not the
 });
 
 it('waits for its only DUST coin to come back, instead of sending people away', async () => {
-  const { pay } = await network({ coins: 1, land: () => new Promise((r) => setTimeout(r, 3)) });
+  const { pay } = await network({ coins: 1, land: () => new Promise((r) => setTimeout(r, 3)), times: { coin: 5_000 } }); // 60 ms was too short on a busy computer
   const done = await Promise.allSettled([await finished(), await finished(), await finished()].map((tx) => pay(tx)));
   expect(done.map((d) => d.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
 });

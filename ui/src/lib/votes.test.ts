@@ -25,7 +25,7 @@ it("knows that I voted, and nobody else's page does", () => {
 });
 it("switches phase at the same second as the contract, and is done only when counted", () => {
   const phase = (ms: number, r = record()) => votes(r, ms)[0]!.phase;
-  expect([phase(999_999), phase(1_000_000), phase(999_999_999), phase(1_000_000, record({ yes: 2n }))]).toEqual(["open", "counting", "counting", "done"]);
+  expect([phase(999_999), phase(1_000_000), phase(1_044_999), phase(1_045_000), phase(999_999_999), phase(1_000_000, record({ yes: 2n }))]).toEqual(["open", "settling", "settling", "counting", "counting", "done"]);
 });
 it("shows who helped, and no numbers before the total is there", () => {
   expect(votes(record({ helped: 0n }), 2_000_000)[0]).toMatchObject({ helped: 0, yes: undefined, sealed: 3n });
@@ -34,7 +34,9 @@ it("shows who helped, and no numbers before the total is there", () => {
 });
 it("finds my seat, also after I moved to a new organiser secret", () => {
   const seat = (state: object) => mySeat(createInitialPrivateState(state), id, record());
-  expect([seat({ organiserSecret: secrets[2] }), seat({ organiserSecret: secrets[0], nextOrganiserSecret: b(9) }), seat({ organiserSecret: b(9) }), seat({})]).toEqual([2, 0, undefined, undefined]);
+  expect([seat({ organiserSecret: secrets[2] }), seat({ organiserSecret: secrets[0], nextOrganiserSecret: b(9) }), seat({ organiserSecret: b(9) }), seat({})]).toEqual([2, undefined, undefined, undefined]);
+  // One that kept this vote's link before moving can still count it, and no other vote.
+  const h = Buffer.from(id).toString("hex"); expect([h, "00".repeat(32)].map((of) => seat({ organiserSecret: b(8), nextOrganiserSecret: b(9), voteSecrets: { [of]: secrets[0]! } }))).toEqual([0, undefined]);
 });
 it("says so when too few people voted, and offers no counting", () => {
   expect([2n, 3n].map((sealed) => votes(record({ sealed }), 2_000_000)[0]!.phase)).toEqual(["few", "counting"]);

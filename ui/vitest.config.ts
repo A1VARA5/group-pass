@@ -8,6 +8,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    testTimeout: 60_000, // real contract code, so a busy computer can take a while
     setupFiles: ["./src/__tests__/setup.ts"],
   },
   resolve: {

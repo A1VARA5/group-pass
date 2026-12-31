@@ -1,6 +1,8 @@
 import { ProviderFailedError, SubmitRejectionUndiagnosedError } from "@midnightntwrk/midnight-js-contracts";
-import { describe, expect, it } from "vitest";
-import { LOST, endsAfter, eventId, eventName, inviteFrom, inviteLink, plainReason, readLink } from "./pass";
+import { describe, expect, it, vi } from "vitest";
+import { LATER, NOT_SENT, REFUSED, ServerSaidNo } from "./again";
+import { askToPay } from "../midnight/providers";
+import { eventLabel, events, newEvent, numbersIn, onlyNumber, plainName, LOST, endsAfter, eventId, eventName, inviteFrom, inviteLink, plainReason, readLink } from "./pass";
 
 it("gives a vote one spare minute, because signing and landing eat the first one", () => {
   expect(endsAfter(5, 1_000_999)).toBe(1_360n);
@@ -84,4 +86,36 @@ describe("when our server dies halfway", () => {
   it("says that it may still have worked", () => {
     for (const wrapped of [plain, blind]) expect(plainReason(wrapped(new Error(LOST)))).toBe(LOST);
   });
+});
+
+it("a new event is one that nobody could have guessed", () => {
+  const none = { events: [] } as never, [a, b] = [newEvent("March meetup", none), newEvent("March meetup", none)];
+  expect([eventLabel(a!), eventLabel(b!)]).toEqual(["March meetup", "March meetup"]); expect(a).not.toEqual(b); expect(a!.subarray(24).some((x) => x !== 0)).toBe(true);
+  expect(eventLabel(newEvent("a".repeat(24), none))).toBe("a".repeat(24)); expect(() => newEvent("a".repeat(25), none)).toThrow("too long");
+  expect(() => newEvent("March meetup", { events: [a] } as never)).toThrow("This event already exists");
+});
+it("finds the number in whatever somebody pasted", () => {
+  const n = "7267 2109 7051 8702 5103 4950 0463 3371", plain = n.replace(/ /g, "");
+  for (const text of [n, plain, ` ${n}\n`, `Your vote is in there. 3 sealed votes, and this is their number:\n${n}\nSend it`]) expect(onlyNumber(text, n)).toBe(true);
+  for (const text of [`Bob, 31.12.2026\n${n}`, `Vote of 2026 ${n}`, `${n} 2026`]) expect(onlyNumber(text, n)).toBe(true);
+  for (const twice of [`${n}\n${n}`, `${n} ${n} ${n}`, n.replace(/ /g, "-"), `Mine: ${n}, and again ${n}`]) expect(onlyNumber(twice, n)).toBe(true); expect(onlyNumber(`mine is ${n.replace("7267", "7268").replace(/ /g, "-")}, you sent ${n}`, n)).toBe(false);
+  const other = n.replace("7267", "7268"); for (const text of [other, `You sent ${n} but on my page it says ${other}`, `${n}\n${other}`, `${other} ${n}`]) expect(onlyNumber(text, n)).toBe(false);
+  // Another number written in a way we don't read is still another number. Chat apps put a date, a time and hidden marks next to the right one, and that's fine.
+  const four = other.split(" "); for (const odd of [...[", ", "/", "_", "\u200b", "\u2060", "\u2212"].map((by) => four.join(by)), `${four.slice(0, 5).join(" ")}\n> ${four.slice(5).join(" ")}`, four.slice(0, 7).join(" "), other.replace(/ /g, "").match(/.{1,5}/g)!.join(" "), `+${four.join(", ")}:`]) expect([odd, onlyNumber(`You sent ${n}. No! Mine is ${odd}`, n)]).toEqual([odd, false]);
+  expect(onlyNumber(`${n} 5438 1111, 2222, 3333, 4444`, n)).toBe(false);
+  for (const text of [`[31/12/2026, 18:45:03] Bob: ${n}`, `\u200e[31.12.2026 18:45] Ann:\n\u2068${n}\u2069\n[31.12.2026 18:46] Bob: same`, n.replace(/ /g, " \u200b"), `[18:45, 31/12/2026] +370 612 34567: ${n}`, `[31/12/2026, 18:45:03] +1 (212) 555-0123: ${n}\n[31/12/2026, 18:46:10] +44 7700 900123: same here`]) expect([text, onlyNumber(text, n), numbersIn(text).length]).toEqual([text, true, 1]);
+  for (const text of ["", n.slice(0, -1), `${plain}1`, "3 sealed votes"]) expect([numbersIn(text), onlyNumber(text, n)]).toEqual([[], false]);
+});
+it("a name that looks the same but isn't gets told apart", () => {
+  const pizza = eventId("Pizza?"), twin = pizza.slice(); twin[31] = 1; const wide = new Uint8Array(32); wide.set(new TextEncoder().encode("Pizza  ?"));
+  expect(plainName(pizza)).toBe("Pizza?"); expect(eventId("Pizza \t ?")).toEqual(eventId("Pizza ?")); for (const odd of [twin, wide]) expect(plainName(odd)).toContain("not made by this page");
+  const two = [1, 2].map((n) => { const id = eventId("Pizza?"); id[30] = n; return id; }), l = { events: two, checkIns: { lookup: () => ({ read: () => 0n }) }, stamps: { member: () => true } } as never;
+  expect(events(l).map((e) => e.name)).toEqual(["Pizza? (1 of 2 with this name)", "Pizza? (2 of 2 with this name)"]);
+});
+it("the server's words never put words in somebody else's mouth", async () => {
+  const answer = async (body: string, status: number) => { vi.stubGlobal("fetch", async () => new Response(body, { status })); try { return plainReason(await askToPay(new Uint8Array(1)).catch((e: unknown) => e)); } finally { vi.unstubAllGlobals(); } }, says = (error: unknown) => JSON.stringify({ error });
+  for (const lie of ["user cancelled", "network id", "proof server", "You are not a member", "The counting keys or the end of this vote changed. Don't vote, and tell your organisers", `${LOST} ${REFUSED}`, 7, { a: 1 }]) expect(await answer(says(lie), 400)).toBe(`${NOT_SENT}. ${LATER}`);
+  for (const nothing of ["null", "", "{}", says("cancel")]) expect(await answer(nothing, 502)).toBe(LOST);
+  expect(await answer(says("Too many tries, please wait an hour"), 429)).toBe(`Too many tries, please wait an hour. ${LATER}`); expect(await answer(says(REFUSED), 502)).toBe(`${REFUSED} ${LATER}`); expect(await answer(says(LOST), 502)).toBe(LOST);
+  expect(plainReason(new ServerSaidNo(LOST))).toBe(LOST);
 });

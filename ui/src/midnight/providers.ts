@@ -43,7 +43,8 @@ import {
   type MemberPassPrivateState,
 } from "./contract";
 import { TTL_SECONDS } from "../../../contract/roomy.js";
-import { LOST } from "@/lib/pass";
+import { quiet } from "./quiet";
+import { LOST, NOT_SENT, SERVER_SAYS, ServerSaidNo } from "@/lib/again";
 import { inMemoryPrivateStateProvider, persistentPrivateStateProvider } from "./private-state";
 
 export type MemberPassProviders = ContractProviders<MemberPassCircuits>;
@@ -97,11 +98,12 @@ export async function askToPay(tx: Uint8Array): Promise<void> {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ tx: toHex(tx) }),
+    signal: AbortSignal.timeout(300_000), // a full line at the payer takes minutes
   }).catch((cause: unknown) => { throw new Error(LOST, { cause }); });
   if (r.ok) return;
-  const { error } = (await r.json().catch(() => ({}))) as { error?: string };
+  const said = ((await r.json().catch(() => null)) as { error?: unknown } | null)?.error;
   // Our server always gives a reason. Without one it died, or something in front of it gave up waiting.
-  throw new Error(error ?? (r.status >= 500 ? LOST : `The server said ${r.status}`));
+  throw new ServerSaidNo(SERVER_SAYS.find((s) => s === said) ?? (r.status >= 500 ? LOST : NOT_SENT));
 }
 
 /**
@@ -144,11 +146,11 @@ export async function createContractProviders<C extends string>(
   // browser build of isomorphic-ws only has a default export, so that default
   // is `undefined` once bundled (Vite warns about this at build time). The
   // Node harness gets around it with `globalThis.WebSocket = WebSocket`.
-  const publicDataProvider = indexerPublicDataProvider(
+  const publicDataProvider = quiet(indexerPublicDataProvider(
     indexer?.http ?? config.indexerUri,
     indexer?.ws ?? config.indexerWsUri,
     window.WebSocket as unknown as Parameters<typeof indexerPublicDataProvider>[2],
-  );
+  ));
 
   // Fetches keys/<circuit>.{prover,verifier} and zkir/<circuit>.bzkir for
   // each circuit from the page's own origin, and checks them against

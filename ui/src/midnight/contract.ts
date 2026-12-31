@@ -17,13 +17,13 @@ import {
   pureCircuits,
   type Ledger,
 } from "../../../contract/managed/member-pass/contract/index.js";
-import { anyBox, askUntil, boxesMark, FEWEST, findTotal, keysMark } from "../../../contract/count.js";
-import { activeOrganiserSecret, CHANGED, createMemberPassPrivateState, keysFit, randomSecret, secretBehind, SWAPPED, witnesses } from "../../../contract/witnesses.js";
+import { anyBox, askUntil, countNumber, FEWEST, findTotal, keysMark, keysReal, locksMark, NO_TOTAL, votesMark, votesReal } from "../../../contract/count.js";
+import { activeInvite, activeOrganiserSecret, inviteCodes, lookFirst, organiserSecrets, withSecrets, BENT, CHANGED, createMemberPassPrivateState, keysFit, MADE_UP, NEEDS_LINK, NOT_COMPARED, randomSecret, secretBehind, SWAPPED, takeLocks, witnesses } from "../../../contract/witnesses.js";
 import type { PrivateStateStorage } from "./private-state";
 
 // pureCircuits run locally with no proof and no tx (e.g. deriving a public
 // key from a secret to find "which player am I" on the ledger).
-export { activeOrganiserSecret, anyBox, askUntil, boxesMark, CHANGED, FEWEST, Contract, findTotal, keysFit, keysMark, ledger, pureCircuits, randomSecret, secretBehind, SWAPPED, type Ledger };
+export { activeInvite, activeOrganiserSecret, inviteCodes, lookFirst, organiserSecrets, withSecrets, anyBox, askUntil, BENT, CHANGED, countNumber, FEWEST, Contract, findTotal, keysFit, keysMark, keysReal, ledger, locksMark, MADE_UP, NEEDS_LINK, NO_TOTAL, NOT_COMPARED, pureCircuits, randomSecret, secretBehind, SWAPPED, takeLocks, votesMark, votesReal, type Ledger };
 
 /** Every provable circuit, i.e. every ZK key set copy-zk.mjs serves. */
 export type MemberPassCircuits = "invite" | "setEvent" | "join" | "checkIn" | "remove" | "openVote" | "cast" | "helpCount" | "swapOrganiser" | "getReady";

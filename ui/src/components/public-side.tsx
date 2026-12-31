@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Envelope, Stamp } from "@/components/drawings";
-import { events, votes, when } from "@/lib/pass";
+import { events, TOO_EARLY, votes, when } from "@/lib/pass";
 import type { Ledger } from "@/midnight/contract";
 
 const SHOWN = 30;
@@ -51,13 +51,16 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
               {polls.map((v) => (
                 <li key={v.key}>
                   <h3>{v.question}</h3>
+                  {v.tooEarly && <p>{TOO_EARLY}.</p>}
                   {v.phase === "open"
                     ? <p>{Number(v.sealed)} sealed {v.sealed === 1n ? "vote" : "votes"}. Open until {when(v.ends)}.</p>
+                    : v.phase === "settling"
+                      ? <p>Voting is over. The last votes can still come in for a minute.</p>
                     : v.phase === "few"
                       ? <p>Voting is over. Fewer than 3 people voted, so it stays sealed. Counting so few would give them away.</p>
                     : v.phase === "counting"
                       ? <p>Voting is over. {Number(v.sealed)} sealed {v.sealed === 1n ? "vote" : "votes"}, and {v.helped === undefined ? "none" : "one"} of the 2 organisers needed has helped count.</p>
-                      : <p>Yes {Number(v.yes)}, no {Number(v.sealed - v.yes!)}. The contract checked the total.</p>}
+                      : <p>Yes {Number(v.yes)}, no {Number(v.sealed - v.yes!)}. The chain only takes the right total. This page can't check that our server shows you the same one.</p>}
                   {v.phase === "done"
                     ? <div className="tally" aria-hidden="true">{v.yes! > 0n && <span className="yes" style={{ flexGrow: Number(v.yes) }}>Yes</span>}{v.sealed > v.yes! && <span style={{ flexGrow: Number(v.sealed - v.yes!) }}>No</span>}</div>
                     : v.sealed > 0n && <Pile sealed={Number(v.sealed)} isNew={(i) => isNew(`vote ${v.key}`, i)} />}

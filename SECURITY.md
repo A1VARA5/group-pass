@@ -1,6 +1,6 @@
 # Found a hole? Good
 
-That's why this is here. Nobody has audited it, and the peer review by [Beo Halfhand](https://halfhand.dev) found holes I had missed, so there's a fair chance you find one too.
+That's why this is here. Nobody has audited it, and the peer review by [Beo Halfhand](https://halfhand.dev) found holes I had missed, twice, so there's a fair chance you find one too.
 
 ## Where to send it
 
@@ -26,7 +26,7 @@ I'm one person and there's no money in it, sorry. You get a thank you, and your 
 
 ## What I already know
 
-Save yourself the evening, these are written down: small groups are easy to guess, two organisers together can open single votes, and the time of a check in is public. The full list is in the [README](README.md#what-it-cant-hide), and every attack I thought of is in [SPEC.md](SPEC.md). If it's not in either of them, I want to hear it.
+Save yourself the evening, these are written down: small groups are easy to guess, two organisers together can open single votes, the time of a check in is public, and a crooked server can work out which member you are or show you a wrong total. The full list is in the [README](README.md#what-it-cant-hide), and every attack I thought of is in [SPEC.md](SPEC.md). If it's not in either of them, I want to hear it.
 
 ## Rules
 

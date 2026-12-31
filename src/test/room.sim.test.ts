@@ -12,7 +12,7 @@ type Job = (p: Person, i: number) => [circuit: string, ...args: unknown[]];
 it('a call still fits its budget after 20 others went first', async () => {
   const g = await group(3), sim = g.sim as any;
   const people = Array.from({ length: OTHERS + 1 }, () => createMemberPassPrivateState({ inviteCode: randomSecret() }));
-  const go = async (who: Person, [circuit, ...args]: ReturnType<Job>) => { sim.privateState = who; await sim.call(circuit, ...args); };
+  const go = async (who: Person, [circuit, ...args]: ReturnType<Job>) => { sim.privateState = g.agreed(who, circuit, args[0]); await sim.call(circuit, ...args); };
   /** The record as it was just before the last call. */
   const record = () => {
     const { callContext: { initialQueryContext, currentQueryContext } } = sim.lastContext, state = initialQueryContext.state.state.encode();

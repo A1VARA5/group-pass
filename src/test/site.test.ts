@@ -187,7 +187,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await organiser.getByLabel('New yes or no vote').fill('Pizza?');
     await organiser.getByLabel('Open for').selectOption('5');
     await organiser.getByRole('button', { name: 'Open vote' }).click();
-    // The organiser sends the vote link to the second one first, and then to the group. Without it nobody can vote.
+    // The organiser sends the vote link to the other two first, and then to the group. Without it nobody can vote.
     await member.getByText('Open the vote link from your group first.').waitFor();
     expect(await member.getByRole('button', { name: 'Yes to Pizza?' }).count()).toBe(0);
     await organiser.getByRole('button', { name: 'Get the vote link of Pizza?' }).click();
@@ -203,6 +203,10 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
       await p.getByRole('button', { name: 'Yes to Pizza?' }).waitFor();
     }
     await second.getByText('Your counting key is in this vote.').waitFor();
+    // The third one looks too. If the server had put another key in their place, only their page could say so.
+    await third.evaluate((h) => { location.hash = h; }, new URL(voteLink).hash);
+    await third.getByText('Your counting key is in this vote.').waitFor();
+    await shots(third, '6-third-looks');
     // All three at the same moment.
     await Promise.all(([[member, 'Yes'], [organiser, 'Yes'], [second, 'No']] as const).map(async ([p, answer]) => {
       await p.getByRole('button', { name: `${answer} to Pizza?` }).click();
@@ -211,14 +215,24 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     }));
     await organiser.getByText('3 sealed votes').waitFor();
     await shots(member, '6-voted');
-    await organiser.getByRole('button', { name: 'Help count Pizza?' }).click({ timeout: 480_000 }); // five minutes and one spare
+    // Five minutes, one spare, and one for the last votes. Then everybody who voted sees the same number, with their own vote in it.
+    await organiser.getByRole('button', { name: 'Help count Pizza?' }).waitFor({ timeout: 540_000 });
+    const numbers = await Promise.all([organiser, second, member].map(async (p) => { await p.getByText('Your vote is in there.').waitFor({ timeout: 60_000 }); return p.locator('.compare .number').textContent(); }));
+    expect(numbers[0]).toMatch(/^(\d{4} ){7}\d{4}$/);
+    expect(new Set(numbers).size).toBe(1);
+    for (const p of [organiser, second, member]) await p.getByRole('button', { name: 'Hide this message' }).waitFor({ state: 'hidden', timeout: 10_000 }); // it covered the number on a phone
+    await shots(organiser, '7-compare'); await shots(member, '7-compare-member');
+    // Each of the two puts in the number the other one sent. With a wrong one nothing goes out.
+    const numberIn = (p: typeof organiser) => p.getByLabel('Number another organiser sent you for Pizza?'), wrong = numbers[1]!.replace(/.$/, (d) => (d === '0' ? '1' : '0'));
+    await numberIn(organiser).fill(wrong); await organiser.getByRole('button', { name: 'Help count Pizza?' }).click(); await organiser.getByText("That's not the number of the votes on your page").waitFor(); await shots(organiser, '7-wrong-number');
+    await numberIn(organiser).fill(numbers[1]!); await organiser.getByRole('button', { name: 'Help count Pizza?' }).click();
     await organiser.getByText('Your part is in.').waitFor({ timeout: 150_000 });
     expect(await organiser.getByRole('button', { name: /Help count/ }).count()).toBe(0);
     await shots(organiser, '7-one-part');
-    await second.getByRole('button', { name: 'Help count Pizza?' }).click();
+    await numberIn(second).fill(numbers[0]!); await second.getByRole('button', { name: 'Help count Pizza?' }).click();
     await second.getByText('Counted. The total is on the public record.').waitFor({ timeout: 150_000 });
     // The member did nothing after voting, and sees the result.
-    await member.getByText('Yes 2, no 1. The contract checked the total.').waitFor({ timeout: 150_000 });
+    await member.getByText('Yes 2, no 1. The chain only takes the right total.').waitFor({ timeout: 150_000 });
     await shots(member, '7-counted');
 
     // Closing the event keeps the number.
@@ -248,7 +262,11 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await second.getByLabel('Replace an organiser').selectOption(Buffer.from(pureCircuits.organiserKey(thirdSecret)).toString('hex'));
     await second.getByLabel('Code of the new one').fill(code);
     await second.getByRole('button', { name: 'Replace', exact: true }).click();
-    await organiser.getByRole('button', { name: /Agree to: Replace/ }).click();
+    // The code comes from the new organiser, not from the record. A wrong one gets nowhere.
+    const theirs = organiser.getByLabel('Paste the code the new organiser gave you'), agreeTo = organiser.getByRole('button', { name: /Agree to: Replace/ });
+    await theirs.fill(code.slice(0, 63) + (code.endsWith('0') ? '1' : '0')); await agreeTo.click(); await organiser.getByText("That's not the code in this request").waitFor();
+    await shots(organiser, '9-wrong-code');
+    await theirs.fill(code); await agreeTo.click();
     await organiser.getByText('The new organiser is in.').waitFor();
     await member.getByRole('heading', { name: 'You are an organiser' }).waitFor();
     await shots(member, '9-new-organiser');

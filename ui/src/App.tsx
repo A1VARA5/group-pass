@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Boundary } from "./components/boundary";
 import { PrivateSide } from "./components/private-side";
 import { PublicSide } from "./components/public-side";
 import { keepAsking } from "./lib/poll";
@@ -19,8 +20,8 @@ export function App({ settings }: { settings: Settings }) {
 
   return (
     <main>
-      <PrivateSide settings={settings} record={record} lookNow={lookNow} />
-      <PublicSide record={record} lost={lost} />
+      <Boundary record={record}><PrivateSide settings={settings} record={record} lookNow={lookNow} /></Boundary>
+      <Boundary record={record}><PublicSide record={record} lost={lost} /></Boundary>
     </main>
   );
 }

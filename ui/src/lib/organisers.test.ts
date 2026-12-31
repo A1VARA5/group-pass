@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { inviteLink, inviteNews, keyFrom, requests, shortKey, whoAmI } from "./pass";
+import { inviteLink, inviteNews, keyFrom, requests, sameCode, shortKey, whoAmI } from "./pass";
 import { createInitialPrivateState, pureCircuits, type Ledger } from "../midnight/contract";
 
 const b = (n: number) => new Uint8Array(32).fill(n);
@@ -9,7 +9,7 @@ const LATER = 4_000_000_000n;
 const waits = <T,>([what, by]: [T, Uint8Array], until = LATER) => [what, { by, until }] as const;
 const record = (removals: [Uint8Array, Uint8Array][] = [], swaps: [{ leaving: Uint8Array; coming: Uint8Array }, Uint8Array][] = [], until = LATER) => ({
   organisers: Object.assign([...keys], { member: (k: Uint8Array) => keys.some(same(k)) }),
-  removals: removals.map((r) => waits(r, until)), swaps: swaps.map((r) => waits(r, until)), seats: { member: (h: Uint8Array) => h[0] === 9 },
+  removals: Object.assign(removals.map((r) => waits(r, until)), { member: (h: Uint8Array) => removals.some(([x]) => same(x)(h)), lookup: (h: Uint8Array) => waits(removals.find(([x]) => same(x)(h))!, until)[1] }), swaps: swaps.map((r) => waits(r, until)), seats: { member: (h: Uint8Array) => h[0] === 9 },
   members: { findPathForLeaf: () => undefined }, invites: { member: (h: Uint8Array) => h[0] === 5 },
 }) as unknown as Ledger;
 
@@ -43,5 +43,12 @@ it("takes an organiser code and nothing else, above all not a secret link", () =
   const code = Array.from(keys[0]!, (x) => x.toString(16).padStart(2, "0")).join("");
   expect(keyFrom(` ${code}\n`)).toEqual(keys[0]);
   for (const bad of ["", "Anna", code.slice(1), `https://x.test/#organiser=${code}`]) expect(() => keyFrom(bad)).toThrow("Paste the whole organiser code");
-  expect(shortKey(keys[0]!)).toBe(code.slice(0, 8));
+  expect(shortKey(keys[0]!)).toBe(code.slice(0, 24).match(/.{4}/g)!.join(" "));
+});
+it("a code that only starts like the right one is not the right one", () => {
+  // Before 31 December 2026 the page showed 8 letters. A crooked organiser makes codes until one starts the same, and the second one agrees to it.
+  const code = (from: Uint8Array) => Array.from(from, (x) => x.toString(16).padStart(2, "0")).join(""), right = keys[0]!, lookalike = right.map((x, i) => (i < 31 ? x : x ^ 1));
+  expect(() => sameCode(code(right), right)).not.toThrow();
+  expect(() => sameCode(code(right), lookalike)).toThrow("That's not the code in this request");
+  expect(shortKey(right.map((x, i) => (i < 11 ? x : x ^ 1)))).not.toBe(shortKey(right));
 });

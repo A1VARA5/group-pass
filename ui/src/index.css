@@ -45,6 +45,10 @@ ul { list-style: none; padding: 0; }
 .mine li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.85rem 0; border-top: 1px solid var(--night-2); }
 .mine li > span { overflow-wrap: break-word; max-width: 100%; }
 code { font: inherit; font-weight: 700; }
+.compare { display: grid; gap: 0.35rem; width: 100%; }
+.compare .number { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; text-wrap: balance; }
+.count { display: grid; gap: 0.6rem; width: 100%; justify-items: start; }
+.count label { width: 100%; }
 .answers { display: flex; flex: none; gap: 0.5rem; }
 
 button { font: inherit; font-weight: 700; color: var(--night); background: var(--book); border: 0; border-radius: 0.7rem; padding: 0.7rem 1.5rem; min-height: 2.9rem; cursor: pointer; box-shadow: 0 0.22rem 0 #8fb18d; transition: translate 0.12s ease-out, box-shadow 0.12s ease-out, background-color 0.12s ease-out; }

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import type { Duplex } from 'node:stream';
 import type { Logger } from 'pino';
 import { WebSocket, WebSocketServer } from 'ws';
+import { BLOCK_TIME } from '../../contract/block-time.js';
 import { Refused } from './rules.js';
 
 export type Indexer = { http: string; ws: string };
@@ -17,12 +18,12 @@ const MAX_UNREAD = 8_000_000;
 /** The same question can come with other spacing, and Apollo adds __typename. */
 const shape = (query: string) => query.replace(/__typename|[\s,]+/g, '');
 
-/** Every question the official library can ask, read from the installed version. */
+/** Every question the official library can ask, read from the installed version, and one of ours. */
 export function known(): Set<string> {
   const file = createRequire(import.meta.url).resolve('@midnightntwrk/midnight-js-indexer-public-data-provider');
   const found = [...readFileSync(file, 'utf8').matchAll(/\bgql\(`([^`]+)`\)/g)].map((m) => shape(m[1]!));
   if (found.length === 0) throw new Error('No questions found in the indexer library, its layout changed');
-  return new Set(found);
+  return new Set([...found, shape(BLOCK_TIME)]);
 }
 
 /** Gives back a clean copy with nothing extra in it. */

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { CompiledMemberPassContract, ledger, pureCircuits, zkConfigPath, type Contract } from '../../contract/index.js';
 import { createMemberPassPrivateState, randomSecret, type MemberPassPrivateState } from '../../contract/witnesses.js';
-import { anyBox, askUntil, findTotal } from '../../contract/count.js';
+import { anyBox, askUntil, findTotal, keysMark, votesMark } from '../../contract/count.js';
 import { roomyCall, roomyTx, type RoomyOptions } from '../../contract/roomy.js';
 import { getConfig } from '../config.js';
 import { again } from '../../ui/src/lib/again.js';
@@ -57,10 +57,14 @@ describe(`Member pass (${network})`, () => {
   const options = (who: string, circuitId: string, args: unknown[] = [], at = address) =>
     ({ compiledContract: CompiledMemberPassContract, contractAddress: at, privateStateId: who, circuitId, args }) as never;
   const call = (who: string, circuitId: string, ...args: unknown[]) => roomyCall(free, options(who, circuitId, args) as unknown as RoomyOptions);
+  /** What a page writes down: the vote link somebody opened, or the set of sealed votes they compared. */
+  const knows = async (who: string, more: Partial<MemberPassPrivateState>) => be(who, { ...(await free.privateStateProvider.forContract(address as never).get(who) as MemberPassPrivateState), ...more });
   /** A finished, proven call that nobody has paid for yet. */
   const prepare = async (who: string, circuitId: string, args: unknown[] = [], at = address): Promise<Uint8Array> => {
     const made = await roomyTx(free, options(who, circuitId, args, at) as unknown as RoomyOptions);
-    return (await lockWithoutFee(member, (await free.proofProvider.proveTx(made as never)).serialize())).serialize();
+    const start = Date.now(), proven = await free.proofProvider.proveTx(made as never);
+    console.log('one proof took', (Date.now() - start) / 1000, 's');
+    return (await lockWithoutFee(member, proven.serialize())).serialize();
   };
   /** One organiser asks, another agrees. */
   const invite = async (code: Uint8Array) => { for (const who of ['organiser', 'second']) await call(who, 'invite', pureCircuits.inviteHash(code), askUntil()); };
@@ -184,6 +188,9 @@ describe(`Member pass (${network})`, () => {
     at('four people joined');
     const ends = BigInt(Math.floor(Date.now() / 1000) + 360);
     await call('organiser', 'openVote', PIZZA, ends, KEYS);
+    const pizza = Buffer.from(PIZZA).toString('hex'), voteKeys = { [pizza]: keysMark(PIZZA, (await read()).votes.lookup(PIZZA)) };
+    expect(await reason(call('eve', 'cast', PIZZA, true, 1n))).toContain('Open the vote link');
+    for (const who of ['organiser', 'third', 'eve', 'finn', 'gail', 'hana']) await knows(who, { voteKeys });
     const one = await prepare('eve', 'cast', [PIZZA, true, 1n]);
     console.log('one vote:', one.length, 'bytes, fee', Transaction.deserialize('signature', 'proof', 'binding', one).fees(LedgerParameters.initialParameters()));
     const sealed = async () => (await read()).sealedVotes.lookup(PIZZA).read();
@@ -208,6 +215,8 @@ describe(`Member pass (${network})`, () => {
     expect(await dust(payer)).toBeGreaterThanOrEqual(money);
     expect([await sealed(), (await read()).voted.lookup(PIZZA).size()]).toEqual([3n, 3n]);
     at('voting is over');
+    expect(await reason(call('third', 'helpCount', PIZZA, 2n, 0n))).toContain('Compare the number');
+    for (const who of ['organiser', 'third']) await knows(who, { sealed: { [pizza]: votesMark(await read(), PIZZA) } });
     await call('third', 'helpCount', PIZZA, 2n, 0n);
     const total = findTotal(await read(), PIZZA, 0, organiserSecret)!;
     expect(total).toBe(2n);

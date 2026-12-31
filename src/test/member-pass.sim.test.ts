@@ -223,7 +223,7 @@ describe('privacy', () => {
     const person = await addMember(sim);
     sim.privateState = person;
     const { ledger: l } = await sim.call('checkIn', MEETUP);
-    expect(Object.keys(l).sort()).toEqual(['boxes', 'checkIns', 'events', 'invites', 'members', 'organisers', 'parts', 'ready', 'removals', 'results', 'sealedVotes', 'seats', 'stamps', 'swaps', 'voted', 'votes']);
+    expect(Object.keys(l).sort()).toEqual(['boxes', 'checkIns', 'events', 'invites', 'members', 'organisers', 'parts', 'proofs', 'ready', 'removals', 'results', 'sealedVotes', 'seats', 'stamps', 'swaps', 'voted', 'votes']);
     assertNotInPublicState(l, {
       secret: person.secret,
       randomness: person.randomness,

@@ -15,7 +15,11 @@ import CompactStandardLibrary;
 
 export struct Swap { leaving: Bytes<32>; coming: Bytes<32>; }
 export struct Request { by: Bytes<32>; until: Uint<64>; }              // who asked, and when it runs out
+// A counting key, and the proof that somebody knows the secret behind it.
+export struct Ready { key: JubjubPoint; proof: JubjubSchnorrSignature; }
 export struct Poll { ends: Uint<64>; keys: Vector<3, JubjubPoint>; }   // the three counting keys it was opened with
+// One sealed vote: its three locks, and one proof that the voter made all three for this very vote.
+export struct Sealed { locks: Vector<3, JubjubPoint>; proof: JubjubSchnorrSignature; }
 // What the first organiser gives, for a total that still needs a second one: one share for each of the two who could come next.
 export struct Part { seat: Uint<8>; shares: Vector<2, JubjubPoint>; }
 // Sealed votes added up. without[i] is the hidden total that the two organisers other than i can open, and locks[i] is the randomness in it.
@@ -23,7 +27,7 @@ export struct Part { seat: Uint<8>; shares: Vector<2, JubjubPoint>; }
 export struct Box { locks: Vector<3, JubjubPoint>; without: Vector<3, JubjubPoint>; }
 
 export ledger organisers: Set<Bytes<32>>;                // always three, each the hash of one organiser's secret
-export ledger ready: Map<Bytes<32>, JubjubPoint>;        // organiser -> their counting key
+export ledger ready: Map<Bytes<32>, Ready>;              // organiser -> their counting key
 export ledger removals: Map<Bytes<32>, Request>;         // used invite -> who asked to remove them
 export ledger swaps: Map<Swap, Request>;                 // who should replace whom -> who asked
 export ledger invites: Set<Bytes<32>>;                   // hashes of invites nobody has used yet
@@ -34,7 +38,8 @@ export ledger checkIns: Map<Bytes<32>, Counter>;         // event -> how many me
 export ledger stamps: Map<Bytes<32>, Set<Bytes<32>>>;    // open event -> one stamp per member who came. Gone once it closes
 
 export ledger votes: Map<Bytes<32>, Poll>;               // question -> its end and its keys
-export ledger voted: Map<Bytes<32>, Set<Bytes<32>>>;     // question -> one mark per member who voted
+export ledger proofs: Map<Bytes<32>, Vector<3, JubjubSchnorrSignature>>; // question -> the proofs of its three keys, for the pages
+export ledger voted: Map<Bytes<32>, Map<Bytes<32>, Sealed>>; // question -> one mark per member who voted, and the locks of their vote
 export ledger sealedVotes: Map<Bytes<32>, Counter>;      // question -> how many voted
 export ledger boxes: Map<Bytes<32>, Map<Uint<8>, Box>>;  // question -> 16 boxes, so people who vote at the same moment rarely meet
 export ledger parts: Map<Bytes<32>, Part>;               // question -> what the first organiser gave, until a second one finishes
@@ -43,8 +48,10 @@ export ledger results: Map<Bytes<32>, Uint<64>>;         // question -> how many
 // ---- Private: comes from the caller's own computer, and the caller can lie ----
 
 witness organiserSecret(): Bytes<32>;
-witness countingSecret(key: JubjubPoint): Bytes<32>;     // the organiser secret this counting key was made from
-witness voteRandomness(): Vector<3, JubjubScalar>;       // one for each pair, new for every vote, never kept
+witness countingSecret(voteId: Bytes<32>, key: JubjubPoint): Bytes<32>;     // the organiser secret this counting key was made from
+witness keyProof(mark: Field, x: JubjubScalar): JubjubSchnorrSignature;
+witness voteRandomness(voteId: Bytes<32>): Vector<3, JubjubScalar>;       // one for each pair, new for every vote, never kept
+witness lockProof(mark: Field, r: Vector<3, JubjubScalar>): JubjubSchnorrSignature;
 witness inviteCode(): Bytes<32>;
 witness memberSecret(): Bytes<32>;
 witness memberRandomness(): Bytes<32>;
@@ -77,17 +84,47 @@ export pure circuit stampFor(secret: Bytes<32>, eventId: Bytes<32>, group: Bytes
 }
 
 // The mark belongs to one vote in one contract, so nothing can be matched up between votes or groups.
+// This is the quick hash: a vote lasts days, and with the permanent one every vote would take a proof twice the size. The quick one may change in a
+// later version of Midnight, so don't bring in new rules while a vote is open, or somebody could vote twice.
 export pure circuit ballotFor(secret: Bytes<32>, voteId: Bytes<32>, group: Bytes<32>): Bytes<32> {
-  return persistentHash<[Bytes<21>, Bytes<32>, Bytes<32>, Bytes<32>]>(["group-pass:ballot[v1]", voteId, group, secret]);
+  return transientHash<[Bytes<21>, Bytes<32>, Bytes<32>, Bytes<32>]>(["group-pass:ballot[v2]", voteId, group, secret]) as Bytes<32>;
 }
 
 // Made from the organiser's secret, so there is nothing extra to keep safe.
-pure circuit scalarOf(secret: Bytes<32>): JubjubScalar {
+export pure circuit scalarOf(secret: Bytes<32>): JubjubScalar {
   return persistentHash<[Bytes<23>, Bytes<32>]>(["group-pass:counting[v1]", secret]) as JubjubScalar;
 }
 
 export pure circuit countingKey(secret: Bytes<32>): JubjubPoint {
   return ecMulGenerator(scalarOf(secret));
+}
+
+// The chain knows that every counting key was made from a secret, but a page reads the chain through a server that can lie.
+// It could show a third key that cancels out a real one, and then read every vote alone. With this proof next to the key the page can check it too.
+// The group is in it, so a proof from another group is no use here.
+export pure circuit keyMark(group: Bytes<32>): Field {
+  return transientHash<[Bytes<24>, Bytes<32>]>(["group-pass:key-proof[v1]", group]);
+}
+export pure circuit provenKey(group: Bytes<32>, key: JubjubPoint, proof: JubjubSchnorrSignature): Boolean {
+  return jubjubSchnorrVerify<1>([keyMark(group)], proof, key);
+}
+
+// Counting opens whatever is in the boxes, and the organisers' pages read those through a server that can lie. It could put everybody's vote in
+// with another weight, 1, 2, 4, 8, and take the total apart again. Only the voter knows the randomness in a lock, so only the voter can make this proof.
+// The question, the voter's mark and all three locks are in it. So nobody can use a lock twice, for another question or in another place,
+// and nobody can put a real lock next to two of their own: with that every pair of organisers would open another sum.
+export pure circuit voteMark(group: Bytes<32>, voteId: Bytes<32>, mark: Bytes<32>, locks: Vector<3, JubjubPoint>): Field {
+  return transientHash<[Bytes<25>, Bytes<32>, Bytes<32>, Bytes<32>, Vector<6, Field>]>(["group-pass:lock-proof[v2]", group, voteId, mark,
+    [jubjubPointX(locks[0]), jubjubPointY(locks[0]), jubjubPointX(locks[1]), jubjubPointY(locks[1]), jubjubPointX(locks[2]), jubjubPointY(locks[2])]]);
+}
+// One proof for three locks, because three proofs made every vote twice as heavy. It's for the first lock, plus the second and the third one times a
+// weight each. The weights come out of a hash of all three locks, so nobody can pick a lock that cancels a stranger's lock out: another lock is another weight.
+export pure circuit lockWeight(all: Field, n: Uint<8>): JubjubScalar {
+  return transientHash<[Bytes<26>, Field, Uint<8>]>(["group-pass:lock-weight[v1]", all, n]) as Bytes<32> as JubjubScalar;
+}
+export pure circuit provenVote(group: Bytes<32>, voteId: Bytes<32>, mark: Bytes<32>, locks: Vector<3, JubjubPoint>, proof: JubjubSchnorrSignature): Boolean {
+  const all = voteMark(group, voteId, mark, locks);
+  return jubjubSchnorrVerify<1>([all], proof, ecAdd(locks[0], ecAdd(ecMul(locks[1], lockWeight(all, 1)), ecMul(locks[2], lockWeight(all, 2)))));
 }
 
 // One organiser's part of opening a total.
@@ -235,7 +272,10 @@ export circuit getReady(): [] {
   const secret = organiserSecret();
   const who = organiserWith(secret);
   const key = disclose(countingKey(secret));
-  ready.insert(who, key);
+  // checked: this proof is there to be public. Every one uses a fresh random number (`contract/witnesses.ts`), so it gives nothing away about the secret
+  const proof = disclose(keyProof(keyMark(kernel.self().bytes), scalarOf(secret)));
+  assert(provenKey(kernel.self().bytes, key, proof), "Nobody proved this counting key");
+  ready.insert(who, Ready { key, proof });
 }
 
 // The keys are written into the vote, so replacing an organiser later doesn't touch it.
@@ -251,7 +291,8 @@ export circuit openVote(voteId: Bytes<32>, ends: Uint<64>, counters: Vector<3, B
   for (const counter of who) {
     assert(ready.member(counter), "All three organisers have to get ready to count first");
   }
-  votes.insert(id, Poll { ends: end, keys: [ready.lookup(who[0]), ready.lookup(who[1]), ready.lookup(who[2])] });
+  votes.insert(id, Poll { ends: end, keys: [ready.lookup(who[0]).key, ready.lookup(who[1]).key, ready.lookup(who[2]).key] });
+  proofs.insert(id, [ready.lookup(who[0]).proof, ready.lookup(who[1]).proof, ready.lookup(who[2]).proof]);
   voted.insertDefault(id);
   sealedVotes.insertDefault(id);
   boxes.insertDefault(id);
@@ -274,20 +315,25 @@ export circuit cast(voteId: Bytes<32>, answer: Boolean, box: Uint<8>): [] {
 
   const mark = disclose(ballotFor(secret, id, kernel.self().bytes));
   assert(!voted.lookup(id).member(mark), "You already voted");
-  voted.lookup(id).insert(mark);
   sealedVotes.lookup(id).increment(1);
 
   // ElGamal, sealed once for every pair of organisers. A yes adds one, a no adds nothing.
-  const r = voteRandomness();
+  const r = voteRandomness(id);
   assert(disclose(r[0] != 0 as JubjubScalar && r[1] != 0 as JubjubScalar && r[2] != 0 as JubjubScalar), "This vote would not be sealed");
   // Stops a broken app, not a voter who wants to be read: 1, 2 and 3 times the same number gets through. That opens only their own vote.
   assert(disclose(r[0] != r[1] && r[1] != r[2] && r[0] != r[2]), "Every pair needs its own randomness");
+  const locks = disclose([ecMulGenerator(r[0]), ecMulGenerator(r[1]), ecMulGenerator(r[2])]);
+  const group = kernel.self().bytes;
+  const proof = disclose(lockProof(voteMark(group, id, mark, locks), r));
+  // Checked here too, or one member with a broken proof could stop the count for everybody.
+  assert(provenVote(group, id, mark, locks, proof), "Nobody proved this vote");
+  voted.lookup(id).insert(mark, Sealed { locks, proof });
   const vote = ecMulGenerator((answer ? 1 : 0) as JubjubScalar);
   const old = boxes.lookup(id).lookup(at);
   boxes.lookup(id).insert(at, Box {
-    locks: [ecAdd(old.locks[0], disclose(ecMulGenerator(r[0]))),
-            ecAdd(old.locks[1], disclose(ecMulGenerator(r[1]))),
-            ecAdd(old.locks[2], disclose(ecMulGenerator(r[2])))],
+    locks: [ecAdd(old.locks[0], locks[0]),
+            ecAdd(old.locks[1], locks[1]),
+            ecAdd(old.locks[2], locks[2])],
     without: [ecAdd(old.without[0], disclose(ecAdd(vote, ecMul(ecAdd(poll.keys[1], poll.keys[2]), r[0])))),
               ecAdd(old.without[1], disclose(ecAdd(vote, ecMul(ecAdd(poll.keys[0], poll.keys[2]), r[1])))),
               ecAdd(old.without[2], disclose(ecAdd(vote, ecMul(ecAdd(poll.keys[0], poll.keys[1]), r[2]))))]
@@ -308,7 +354,7 @@ export circuit helpCount(voteId: Bytes<32>, seat: Uint<8>, yes: Uint<64>): [] {
   assert(sealedVotes.lookup(id).read() >= 3, "Too few people voted, counting would give them away");
 
   const key = at == 0 ? poll.keys[0] : at == 1 ? poll.keys[1] : poll.keys[2];
-  const secret = countingSecret(key);
+  const secret = countingSecret(id, key);
   assert(disclose(countingKey(secret) == key), "Only an organiser from when this vote was opened can do this");
   // My two locks: the first is for when the next seat after mine stays away, the second for the one after that.
   const mine = fold((sum: Vector<2, JubjubPoint>, i: Uint<8>): Vector<2, JubjubPoint> => {

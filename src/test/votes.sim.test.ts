@@ -109,7 +109,9 @@ describe('a vote', () => {
     await g.by(g.people[0]!, 'cast', PIZZA, true, 0n);
     for (const o of [a, b]) await g.ask(o, 'swapOrganiser', keyOf(a), pureCircuits.organiserKey(next));
     clock(CLOSES);
-    await g.by(moved, 'helpCount', PIZZA, 0n, 0n);
+    // Only with the vote's link from back then. An old secret can be the stolen one, so by itself it counts nothing.
+    await expectRejects(() => g.by(moved, 'helpCount', PIZZA, 0n, 0n), 'Only an organiser from when this vote was opened can do this');
+    await g.by({ ...moved, voteSecrets: { [Buffer.from(PIZZA).toString('hex')]: a.organiserSecret! } }, 'helpCount', PIZZA, 0n, 0n);
     await g.help(PIZZA, 1);
     expect(result(g)).toBe(1n);
   });
@@ -164,7 +166,7 @@ describe('cheating in a vote', () => {
     await others(g);
     clock(CLOSES);
     await g.help(PIZZA, 0);
-    expect(() => findTotal(g.read(), PIZZA, 1, randomSecret())).toThrow('No total fits this vote');
+    expect(() => findTotal(g.read(), PIZZA, 1, randomSecret())).toThrow('No total fits these votes');
   });
   it('once counted it stays that way', async () => {
     const g = await start();
@@ -184,7 +186,7 @@ describe('cheating in a vote', () => {
     const g = await start(0, { organiserSecret: ({ privateState }) => [privateState, reads++ === 0 || reads > 9 ? privateState.organiserSecret! : new Uint8Array(32)] });
     reads = 0;
     await g.by(g.bosses[0]!, 'getReady');
-    const keys = [...g.read().ready].map(([, key]) => key), same = (a: { x: bigint }, b: { x: bigint }) => a.x === b.x;
+    const keys = [...g.read().ready].map(([, one]) => one.key), same = (a: { x: bigint }, b: { x: bigint }) => a.x === b.x;
     expect(keys.some((k) => same(k, pureCircuits.countingKey(new Uint8Array(32)))), 'a key everybody knows').toBe(false);
     expect(keys.some((k) => same(k, pureCircuits.countingKey(g.bosses[0]!.organiserSecret!)))).toBe(true);
   });

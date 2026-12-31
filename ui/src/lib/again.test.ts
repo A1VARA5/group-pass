@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { again, BUSY, pause, REFUSED } from "./again";
-import { LOST } from "./pass";
+import { again, BUSY, EARLIER, ServerSaidNo, pause, REFUSED } from "./again";
+import { LOST, plainReason } from "./pass";
 
 const no = () => new Error("Unexpected error", { cause: new Error(REFUSED) });
 
@@ -45,6 +45,7 @@ it("finds the reason in a list of errors too, and never repeats a call that may 
   const listed = (m: string) => Object.assign(new Error("x", { cause: new Error("Failed to fetch") }), { errors: [new Error("y", { cause: new Error(m) })] });
   const job = vi.fn().mockRejectedValueOnce(listed(REFUSED)).mockResolvedValue("in");
   expect(await again(job, 3, 0)).toBe("in");
+  for (const both of [`${LOST} ${REFUSED}`, `${LOST} ${BUSY}`]) { const once = vi.fn().mockRejectedValue(new Error(both)); await expect(again(once, 3, 0)).rejects.toThrow(LOST); expect(once).toHaveBeenCalledTimes(1); }
   const lost = vi.fn().mockRejectedValue(listed(LOST));
   await expect(again(lost, 3, 0)).rejects.toThrow("x");
   expect(lost).toHaveBeenCalledTimes(1);
@@ -55,3 +56,10 @@ it("waits when the proof server is full, because nothing was sent yet", async ()
     expect(await again(job, 3, 0)).toBe("in");
   }
 });
+
+it("a try that already left is never forgotten, whatever the next one says", async () => {
+  const after = async (...errors: unknown[]) => { const job = vi.fn(); for (const e of errors) job.mockRejectedValueOnce(e); return plainReason(await again(job, errors.length, 0).catch((e: unknown) => e)); }, failed = Object.assign(new Error("x"), { code: "MIDNIGHT_JS_C_TX_FAILED" });
+  for (const first of [new ServerSaidNo(REFUSED), failed]) { expect(await after(first, new Error("user denied"))).toBe(LOST); expect(await after(first, new Error("You are not a member"))).toBe(`You are not a member. ${EARLIER}`); }
+  expect(await after(new Error(PROOFS), new Error("user denied"))).toContain("You said no in your wallet"); // nothing had left there
+});
+const PROOFS = "Failed Proof Server response: code=\"429\"";
