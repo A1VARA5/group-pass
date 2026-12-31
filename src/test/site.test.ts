@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { deployContract, type DeployedContract, type Ledger9ContractProviders } from '@midnightntwrk/midnight-js-contracts';
 import { MidnightWalletProvider, startWallet, syncWallet } from '@midnightntwrk/mnkit-wallet';
 import { DAppConnectorWalletAdapter, type EnvironmentConfiguration } from '@midnightntwrk/testkit-js';
+import { Transaction } from '@midnightntwrk/midnight-js-protocol/v9';
 import pino from 'pino';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -39,6 +40,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
   const complaints: string[] = [];
   let picture = false; // in WebKit the test tool puts its own style in the page for a picture, and our security policy blocks it
   const pages: Page[] = [];
+  const sent: string[] = [];
   const organiserSecret = randomSecret(), secondSecret = randomSecret(), thirdSecret = randomSecret();
 
   /** A new person: their own browser and their own empty wallet. */
@@ -62,6 +64,7 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     const page = await context.newPage();
     page.on('console', (m) => { if (m.type() === 'error' && !(picture && m.text().startsWith('Refused to apply a stylesheet'))) complaints.push(m.text()); });
     page.on('pageerror', (e) => complaints.push(String(e)));
+    page.on('request', (r) => { if (r.url().endsWith('/api/pay')) sent.push((r.postDataJSON() as { tx: string }).tx); });
     page.setDefaultTimeout(60_000);
     pages.push(page);
     return page;
@@ -184,21 +187,38 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await organiser.getByLabel('New yes or no vote').fill('Pizza?');
     await organiser.getByLabel('Open for').selectOption('5');
     await organiser.getByRole('button', { name: 'Open vote' }).click();
+    // The organiser sends the vote link to the second one first, and then to the group. Without it nobody can vote.
+    await member.getByText('Open the vote link from your group first.').waitFor();
+    expect(await member.getByRole('button', { name: 'Yes to Pizza?' }).count()).toBe(0);
+    await organiser.getByRole('button', { name: 'Get the vote link of Pizza?' }).click();
+    const voteLink = await organiser.getByLabel('Vote link of Pizza?').inputValue();
+    expect(voteLink).toMatch(/#vote=[0-9a-f]{64}\.[0-9a-f]{64}$/);
+    await shots(organiser, '6-vote-link');
+    for (const p of [second, member]) {
+      // One wrong number, like a server that shows other keys: the page says no.
+      const hash = new URL(voteLink).hash, last = hash.at(-1) === '0' ? '1' : '0';
+      await p.evaluate((h) => { location.hash = h; }, hash.slice(0, -1) + last);
+      await p.getByText("This vote link doesn't fit the vote this page was shown.").waitFor();
+      await p.evaluate((h) => { location.hash = h; }, hash);
+      await p.getByRole('button', { name: 'Yes to Pizza?' }).waitFor();
+    }
+    await second.getByText('Your counting key is in this vote.').waitFor();
     // All three at the same moment.
     await Promise.all(([[member, 'Yes'], [organiser, 'Yes'], [second, 'No']] as const).map(async ([p, answer]) => {
       await p.getByRole('button', { name: `${answer} to Pizza?` }).click();
       await p.getByText('You voted. That is all you have to do.').waitFor({ timeout: 100_000 });
+      await p.getByText('Your sealed vote is on the public record').waitFor();
     }));
     await organiser.getByText('3 sealed votes').waitFor();
     await shots(member, '6-voted');
     await organiser.getByRole('button', { name: 'Help count Pizza?' }).click({ timeout: 480_000 }); // five minutes and one spare
-    await organiser.getByText('Your part is in.').waitFor();
+    await organiser.getByText('Your part is in.').waitFor({ timeout: 150_000 });
     expect(await organiser.getByRole('button', { name: /Help count/ }).count()).toBe(0);
     await shots(organiser, '7-one-part');
     await second.getByRole('button', { name: 'Help count Pizza?' }).click();
-    await second.getByText('Counted. The total is on the public record.').waitFor();
+    await second.getByText('Counted. The total is on the public record.').waitFor({ timeout: 150_000 });
     // The member did nothing after voting, and sees the result.
-    await member.getByText('Yes 2, no 1. The contract checked the total.').waitFor();
+    await member.getByText('Yes 2, no 1. The contract checked the total.').waitFor({ timeout: 150_000 });
     await shots(member, '7-counted');
 
     // Closing the event keeps the number.
@@ -234,4 +254,8 @@ describe.skipIf(!HAS_BROWSER && !process.env['REQUIRE_BROWSER'])('The website', 
     await shots(member, '9-new-organiser');
     expect(complaints).toEqual([]);
   }, 20 * 60_000);
+  it('every call that left a browser ends on a full ten minutes, so the time does not say whose device it was', () => {
+    expect(sent.length).toBeGreaterThan(1);
+    for (const hex of sent) for (const i of Transaction.deserialize('signature', 'proof', 'binding', Uint8Array.from(Buffer.from(hex, 'hex'))).intents!.values()) expect(i.ttl.getTime() % 600_000).toBe(0);
+  });
 });

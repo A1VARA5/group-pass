@@ -1,27 +1,24 @@
 import { useEffect, useRef } from "react";
+import { Envelope, Stamp } from "@/components/drawings";
 import { events, votes, when } from "@/lib/pass";
 import type { Ledger } from "@/midnight/contract";
 
 const SHOWN = 30;
 
-/** Every stamp is the same drawing on purpose: that is the whole idea. */
-function Stamp({ fresh }: { fresh: boolean }) {
-  return (
-    <svg className={fresh ? "stamp fresh" : "stamp"} viewBox="0 0 40 40" aria-hidden="true">
-      <circle cx="20" cy="20" r="17.5" fill="none" stroke="currentColor" strokeWidth="2.5" />
-      <path d="M25.5 27.5A10.5 10.5 0 1 1 22 9.7a8.6 8.6 0 0 0 3.5 17.8Z" fill="currentColor" />
-    </svg>
-  );
+function Pile({ sealed, isNew }: { sealed: number; isNew: (i: number) => boolean }) {
+  const first = Math.max(0, sealed - SHOWN);
+  return <div className="stamps">{Array.from({ length: sealed - first }, (_, i) => <Envelope key={first + i} fresh={isNew(first + i)} />)}</div>;
 }
 
 export function PublicSide({ record, lost }: { record: Ledger | null; lost: boolean }) {
   const before = useRef<Map<string, number> | null>(null);
+  const isNew = (key: string, i: number) => old !== null && i >= (old.get(key) ?? 0);
   const rows = record ? events(record) : [];
   const polls = record ? votes(record) : [];
   const members = record ? Number(record.seats.size()) : 0;
   const old = before.current;
   useEffect(() => {
-    if (record) before.current = new Map(events(record).map((e) => [e.key, Number(e.count)]));
+    if (record) before.current = new Map([...events(record).map((e) => [e.key, Number(e.count)] as const), ...votes(record).map((v) => [`vote ${v.key}`, Number(v.sealed)] as const)]);
   }, [record]);
 
   return (
@@ -42,7 +39,7 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
                   <p>{n === 0 ? (e.open ? "Nobody has checked in yet" : "Closed. Nobody checked in") : `${n} ${n === 1 ? "member" : "members"} checked in${e.open ? "" : ". Closed"}`}</p>
                   {n > 0 && (
                     <div className="stamps">
-                      {Array.from({ length: n - first }, (_, i) => <Stamp key={first + i} fresh={old !== null && first + i >= (old.get(e.key) ?? 0)} />)}
+                      {Array.from({ length: n - first }, (_, i) => <Stamp key={first + i} fresh={isNew(e.key, first + i)} />)}
                     </div>
                   )}
                 </li>
@@ -61,6 +58,9 @@ export function PublicSide({ record, lost }: { record: Ledger | null; lost: bool
                     : v.phase === "counting"
                       ? <p>Voting is over. {Number(v.sealed)} sealed {v.sealed === 1n ? "vote" : "votes"}, and {v.helped === undefined ? "none" : "one"} of the 2 organisers needed has helped count.</p>
                       : <p>Yes {Number(v.yes)}, no {Number(v.sealed - v.yes!)}. The contract checked the total.</p>}
+                  {v.phase === "done"
+                    ? <div className="tally" aria-hidden="true">{v.yes! > 0n && <span className="yes" style={{ flexGrow: Number(v.yes) }}>Yes</span>}{v.sealed > v.yes! && <span style={{ flexGrow: Number(v.sealed - v.yes!) }}>No</span>}</div>
+                    : v.sealed > 0n && <Pile sealed={Number(v.sealed)} isNew={(i) => isNew(`vote ${v.key}`, i)} />}
                 </li>
               ))}
             </ul>

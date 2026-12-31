@@ -1,6 +1,6 @@
 # Found a hole? Good
 
-That's why this is here. Nobody outside has checked it yet, so there's a fair chance you find something I missed.
+That's why this is here. Nobody has audited it, and the peer review by [Beo Halfhand](https://halfhand.dev) found holes I had missed, so there's a fair chance you find one too.
 
 ## Where to send it
 

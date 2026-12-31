@@ -6,6 +6,7 @@ import { ContractMaintenanceAuthority, ContractOperationVersion, ContractOperati
 import { ContractState } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
 import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 import type { MemberPassProviders } from './providers.js';
+import { expiry } from '../contract/roomy.js';
 
 export const NEEDED = 2;
 type Rules = Pick<ContractMaintenanceAuthority, 'committee' | 'threshold' | 'counter'>;
@@ -96,7 +97,7 @@ export function sign<C extends Change>(change: C, rules: Rules, key: SigningKey)
 
 /** Sends any change of the rules. The chain counts the signatures. */
 export async function submit(providers: MemberPassProviders, update: MaintenanceUpdate): Promise<void> {
-  const intent = Intent.new(new Date(Date.now() + 30 * 60_000)).addMaintenanceUpdate(update);
+  const intent = Intent.new(expiry(Date.now())).addMaintenanceUpdate(update);
   const tx = Transaction.fromParts(providers.config.networkId, undefined, undefined, intent);
   await submitTx(providers, { unprovenTx: LedgerTransaction.seal('v9', 'Unproven', tx) as never });
 }

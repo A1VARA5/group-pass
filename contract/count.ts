@@ -1,6 +1,6 @@
 // Finds the total of a vote, from what is public and the second organiser's own secret.
 // Nothing here is trusted: the contract refuses a number that doesn't fit.
-import { ecAdd, ecMulGenerator } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
+import { CompactTypeBytes, CompactTypeVector, ecAdd, ecMulGenerator, persistentHash, type JubjubPoint } from '@midnightntwrk/midnight-js-protocol/v9/compact-runtime';
 import { pureCircuits, type Ledger } from './managed/member-pass/contract/index.js';
 
 /** The contract counts nothing below this. */
@@ -26,4 +26,20 @@ export function findTotal(l: Ledger, id: Uint8Array, seat: number, secret: Uint8
     if (guess.x === sealed.x && guess.y === sealed.y) return yes;
   }
   throw new Error('No total fits this vote');
+}
+
+/**
+ * A fingerprint of the three counting keys a vote is locked with. It travels in the vote link, from an organiser to the group,
+ * because the keys themselves reach the page through our server, and a crooked one could show keys of its own and read the vote.
+ */
+export const keysMark = (id: Uint8Array, keys: readonly JubjubPoint[]): string => markOf('group-pass:vote-keys[v1]', id, keys);
+
+/** The same for all the sealed votes together. An organiser's part opens whatever is in there, so a browser gives it for one set only. */
+export const boxesMark = (l: Pick<Ledger, 'boxes'>, id: Uint8Array): string => markOf('group-pass:sealed-votes[v1]', id, [...l.boxes.lookup(id)].flatMap(([, b]) => [...b.locks, ...b.without]));
+
+function markOf(what: string, id: Uint8Array, points: readonly JubjubPoint[]): string {
+  const bytes = (n: bigint) => Uint8Array.from({ length: 32 }, (_, i) => Number((n >> BigInt(8 * i)) & 255n));
+  const label = new Uint8Array(32); label.set(new TextEncoder().encode(what));
+  const all = [label, id, ...points.flatMap((k) => [bytes(k.x), bytes(k.y)])];
+  return Array.from(persistentHash(new CompactTypeVector(all.length, new CompactTypeBytes(32)), all), (b) => b.toString(16).padStart(2, '0')).join('');
 }

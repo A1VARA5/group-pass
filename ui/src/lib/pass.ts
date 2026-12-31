@@ -1,6 +1,6 @@
 // Small rules the page needs. No network and no wallet in here.
 import { everything, LOST, PROOFS_FULL } from "./again";
-import { activeOrganiserSecret, FEWEST, pureCircuits, secretBehind, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
+import { activeOrganiserSecret, CHANGED, FEWEST, keysFit, keysMark, pureCircuits, secretBehind, SWAPPED, type Ledger, type MemberPassPrivateState } from "../midnight/contract";
 
 export type Settings = { networkId: string; contractAddress: string };
 
@@ -32,7 +32,18 @@ const unhex = (s: string) => Uint8Array.from(s.match(/../g) ?? [], (x) => parseI
 /** The secret goes after the #, the one part of a link a browser never sends to a server. */
 export const inviteLink = (origin: string, code: Uint8Array) => `${origin}/#invite=${hex(code)}`;
 
-export function readLink(hash: string): { inviteCode?: Uint8Array; organiserSecret?: Uint8Array } {
+/** For the group chat: the vote and a fingerprint of its counting keys. Our server never sees it, so it can't show other keys without the page noticing. */
+export const voteLink = (origin: string, id: Uint8Array, l: Ledger) => `${origin}/#vote=${hex(id)}.${keysMark(id, l.votes.lookup(id).keys)}`;
+/** What this person can do with an open vote. "changed": the record shows other keys than the link had. */
+export const linkState = (state: MemberPassPrivateState, id: Uint8Array, l: Ledger): "none" | "fits" | "changed" => {
+  const mark = state.voteKeys?.[hex(id)];
+  return mark === undefined ? "none" : keysFit(l, id, mark) ? "fits" : "changed";
+};
+
+export type Link = { inviteCode?: Uint8Array; organiserSecret?: Uint8Array; vote?: { id: Uint8Array; mark: string } };
+export function readLink(hash: string): Link {
+  const vote = /^#vote=([0-9a-f]{64})\.([0-9a-f]{64})$/i.exec(hash);
+  if (vote) return { vote: { id: unhex(vote[1]!), mark: vote[2]!.toLowerCase() } };
   const found = /^#(invite|organiser)=([0-9a-f]{64})$/i.exec(hash);
   if (!found) return {};
   return found[1]!.toLowerCase() === "invite" ? { inviteCode: unhex(found[2]!) } : { organiserSecret: unhex(found[2]!) };
@@ -120,10 +131,11 @@ export const events = (l: Ledger): EventRow[] =>
   [...l.events].map((id) => ({ id, key: hex(id), name: eventName(id), count: l.checkIns.lookup(id).read(), open: l.stamps.member(id) })).sort((a, b) => a.name.localeCompare(b.name));
 
 export { LOST };
+export const NEEDS_LINK = "Open the vote link from your group first";
 
 // Only sentences written for people reach the page. Everything else becomes one plain line.
 const KNOWN = [
-  LOST,
+  LOST, CHANGED, SWAPPED, NEEDS_LINK,
   "Only an organiser can do this", "You already asked. Another organiser has to agree", "That is not an organiser", "They are already an organiser", "Paste the whole organiser code they sent you", "This invite already exists", "This event already exists",
   "This invite is not valid or was already used", "There is no such event", "You are not a member",
   "You already checked in to this event", "This vote already exists", "There is no such vote", "Voting is over", "Voting is still open", "This vote is already counted", "You already helped. Another organiser has to do it too",

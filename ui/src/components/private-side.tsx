@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { validatePassword } from "@midnightntwrk/midnight-js-utils";
+import { Envelope, Stamp } from "@/components/drawings";
 import { useWallet } from "@/hooks/use-wallet";
-import { checkedIn, endsAfter, eventId, events, inviteFrom, inviteLink, inviteNews, iVoted, keyFrom, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, votes, when, whoAmI, type Request, type Settings } from "@/lib/pass";
-import { pureCircuits, type Ledger } from "@/midnight/contract";
+import { checkedIn, endsAfter, eventId, events, inviteFrom, inviteLink, inviteNews, iVoted, keyFrom, linkState, LOST, keyText, mySeat, plainReason, readLink, requests, sameKey, shortKey, voteLink, votes, when, whoAmI, type Request, type Settings } from "@/lib/pass";
+import { CHANGED, keysMark, pureCircuits, type Ledger } from "@/midnight/contract";
 import { openPass, type Pass } from "@/midnight/member-pass-api";
 import { useMidnightProviders } from "@/providers/midnight-providers";
 
@@ -15,7 +16,7 @@ export function PrivateSide({ settings, record, lookNow }: { settings: Settings;
 
   // Opening an invite while the page is already open only changes the part after the #.
   useEffect(() => {
-    const look = () => { const next = readLink(window.location.hash); if (next.inviteCode || next.organiserSecret) setLink(next); };
+    const look = () => { const next = readLink(window.location.hash); if (next.inviteCode || next.organiserSecret || next.vote) setLink(next); };
     window.addEventListener("hashchange", look);
     return () => window.removeEventListener("hashchange", look);
   }, []);
@@ -96,7 +97,7 @@ function Unlock({ account }: { account: string }) {
   );
 }
 
-function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledger; address: string; lookNow: () => Promise<void> }) {
+export function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledger; address: string; lookNow: () => Promise<void> }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ bad: boolean; text: string } | null>(null);
   const [name, setName] = useState("");
@@ -108,6 +109,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
   const [incoming, setIncoming] = useState("");
   const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [asked, setAsked] = useState(pass.asksToReplace);
   const me = whoAmI(pass.state, record);
   const waiting = requests(record);
   const ready = Number(record.ready.size());
@@ -117,7 +119,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
     r.kind === "invite" ? { what: `New invite ${shortKey(r.invite)}`, yes: () => pass.invite(r.invite), done: INVITED }
     : r.kind === "remove" ? { what: `Remove the member with invite ${shortKey(r.invite)}`, yes: () => pass.remove(r.invite), done: "They are no longer a member." }
     : { what: `Replace organiser ${shortKey(r.leaving)} with ${shortKey(r.coming)}`, yes: () => pass.swapOrganiser(r.leaving, r.coming), done: "The new organiser is in." };
-  const polls = votes(record).map((v) => ({ ...v, voted: iVoted(pass.state, v.id, address, record), seat: mySeat(pass.state, v.id, record) }));
+  const polls = votes(record).map((v) => ({ ...v, voted: iVoted(pass.state, v.id, address, record), seat: mySeat(pass.state, v.id, record), link: linkState(pass.state, v.id, record) }));
 
   const run = useCallback(async (what: string, job: () => Promise<unknown>, done: string, notYet?: string) => {
     setBusy(what);
@@ -167,9 +169,20 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
 
   return (
     <>
+      {asked && (
+        <div className="step" role="alert">
+          <h2>Replace your organiser secret?</h2>
+          <p>The link you opened has another organiser secret than the one in this browser. If you replace yours, it's gone, and with it your part in counting votes that were opened with it. Only do this if you asked for the link.</p>
+          <button onClick={() => setAsked(false)}>Keep mine</button>
+          <button onClick={() => void run("replace", pass.replaceOrganiser, "Your organiser secret is replaced.").then(() => setAsked(false))}>Replace it</button>
+        </div>
+      )}
+      {pass.voteNews === "changed" && <p role="alert">This vote link doesn't fit the vote this page was shown. Don't vote, and tell your organisers. Either the link is wrong, or somebody is trying to read votes.</p>}
+      {pass.voteNews === "unknown" && <p role="status">This vote isn't on the chain yet. Open the link again in a minute.</p>}
       {me.member ? (
-        <div className="step">
+        <div className="step pass">
           <h2>You are a member</h2>
+          <Stamp />
           <ul className="mine">
             {open.map((e) => {
               const done = checkedIn(pass.state, e.id, address, record);
@@ -207,8 +220,19 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
             {polls.map((v) => (
               <li key={v.key}>
                 <span>{v.question}</span>
+                {(v.phase === "open" || v.phase === "counting") && v.voted && <span className="receipt"><Envelope /> Your sealed vote is on the public record</span>}
                 {v.phase === "open" && v.voted && <strong>You voted. That is all you have to do.</strong>}
-                {v.phase === "open" && !v.voted && me.member && (
+                {v.phase === "open" && v.link === "changed" && <strong role="alert">{CHANGED}.</strong>}
+                {v.phase === "open" && !v.voted && me.member && v.link === "none" && v.seat === undefined && <strong>Open the vote link from your group first. It proves that only your organisers can count this vote.</strong>}
+                {v.phase === "open" && v.seat !== undefined && v.link === "none" && (
+                  <button disabled={busy !== null} onClick={() => void run(`stand-${v.key}`, () => pass.standBehind(v.id, keysMark(v.id, record.votes.lookup(v.id).keys)), "Send the vote link to another organiser first.")}>Get the vote link<span className="hidden"> of {v.question}</span></button>
+                )}
+                {v.phase === "open" && v.seat !== undefined && v.link === "fits" && (
+                  <label>Your counting key is in this vote. Send this link to another organiser first. When their page says the same, post it in the group
+                    <input readOnly value={voteLink(window.location.origin, v.id, record)} aria-label={`Vote link of ${v.question}`} onFocus={(e) => e.target.select()} />
+                  </label>
+                )}
+                {v.phase === "open" && !v.voted && me.member && v.link === "fits" && (
                   <span className="answers">
                     {[true, false].map((answer) => (
                       <button key={String(answer)} disabled={busy !== null} onClick={() => void run(v.key, () => pass.cast(v.id, answer), "Your vote is sealed and in the box. It will never be opened, only counted.")}>
@@ -250,6 +274,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
             </ul>
           )}
           {waiting.some((r) => !sameKey(me.organiser, r.by)) && <p>Call the other organiser before you agree, and ask who an invite is for. If their link was stolen, this could be the thief asking. Fake members can vote too.</p>}
+          <div className="tools"><h3>Events</h3>
           <form className="row" onSubmit={(e) => void openEvent(e)}>
             <label>New event
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Summer meetup" />
@@ -266,6 +291,8 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
               ))}
             </ul>
           )}
+          </div>
+          <div className="tools"><h3>Votes</h3>
           {!record.ready.member(me.organiser) && (
             <div className="row">
               <p>Votes are counted by organisers, two at a time. Do this once, so you can be one of them.</p>
@@ -289,6 +316,8 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
               <button disabled={busy !== null || !question.trim()}>{busy === "vote" ? "Opening" : "Open vote"}</button>
             </form>
           )}
+          </div>
+          <div className="tools"><h3>People</h3>
           <button disabled={busy !== null} onClick={() => void newInvite()}>{busy === "invite" ? "Asking" : "Make an invite"}</button>
           {invite && <p>{inviteNews(invite, record)}</p>}
           {invite && (
@@ -317,6 +346,7 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
             </label>
             <button disabled={busy !== null || !outgoing || !incoming.trim()}>{busy === "swap" ? "Asking" : "Replace"}</button>
           </form>
+          </div>
         </div>
       )}
 
@@ -327,7 +357,10 @@ function Actions({ pass, record, address, lookNow }: { pass: Pass; record: Ledge
         {code && <label>Your organiser code<input readOnly value={code} onFocus={(e) => e.target.select()} /></label>}
       </details>
 
-      <p role={message?.bad ? "alert" : "status"} className="message">{busy ? "This takes about half a minute. Keep this page open." : message?.text}</p>
+      <div className={message?.bad ? "message bad" : "message"} hidden={!busy && !message}>
+        <p role={message?.bad ? "alert" : "status"}>{busy ? "This takes about half a minute. Keep this page open." : message?.text}</p>
+        {!busy && <button aria-label="Hide this message" onClick={() => setMessage(null)}>OK</button>}
+      </div>
     </>
   );
 }

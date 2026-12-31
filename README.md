@@ -1,7 +1,7 @@
 # Group Pass
 
 [![checks](https://github.com/A1VARA5/group-pass/actions/workflows/checks.yml/badge.svg)](https://github.com/A1VARA5/group-pass/actions/workflows/checks.yml)
-[![free, Apache 2.0](https://img.shields.io/badge/free-Apache%202.0-3fb950)](LICENSE)
+[![licence: look, run, ask before you copy](https://img.shields.io/badge/licence-ask%20before%20you%20copy-d29922)](LICENSE)
 [![built on Midnight](https://img.shields.io/badge/built%20on-Midnight-6f42c1)](https://midnight.network)
 [![Compact 0.37.0](https://img.shields.io/badge/Compact-0.37.0-6f42c1)](https://docs.midnight.network)
 [![a test app, break it](https://img.shields.io/badge/a%20test%20app-break%20it-d29922)](docs/test-network.md)
@@ -9,11 +9,11 @@
 [![say hi on X](https://img.shields.io/badge/say%20hi-%40MAN1FE5TA-000000?logo=x)](https://x.com/MAN1FE5TA)
 [![or on Telegram](https://img.shields.io/badge/or%20here-%40sh1nz0u-26A5E4?logo=telegram&logoColor=white)](https://t.me/sh1nz0u)
 
-This is a test app, not a product. I made it to learn how to build on [Midnight](https://midnight.network), then spent most of my time trying to break it. It's all here so you can copy it, learn from it and break it more than I did.
+This is a test app, not a product. I made it to learn how to build on [Midnight](https://midnight.network), then spent most of my time trying to break it. It's all here so you can read it, run it, learn from it and break it more than I did. If you want to put it in your own thing, [ask me first](LICENSE).
 
 You check in at an event and vote on stuff, and nobody can see it was you. Not even the people running it. There are a few ways to still guess, and they're [all written down](#what-it-cant-hide).
 
-**Test networks only. Nobody outside has checked it, so please don't run anything serious on it.**
+**Test networks only. [Beo Halfhand](https://halfhand.dev) did a peer review and found real holes, they're fixed and written down below. That's not a full audit, so please don't run anything serious on it.**
 
 ![Left: what only you see, a member who voted. Right: what everyone sees, three sealed votes and no names](docs/voted.png)
 
@@ -73,7 +73,7 @@ So don't take my word for anything in here either. Run it, change something, see
 
 Now every pair has its own random number and its own lock. If you do any crypto yourself, get somebody who hasn't read your explanation to break it.
 
-**20 people press the button, 6 get in.** Every call has a work budget, and by default you get exactly what you need right now. Someone else lands first, you need a tiny bit more, and the chain says no. So now every call takes some spare. Steal it from [contract/roomy.ts](contract/roomy.ts).
+**20 people press the button, 6 get in.** Every call has a work budget, and by default you get exactly what you need right now. Someone else lands first, you need a tiny bit more, and the chain says no. So now every call takes some spare, [contract/roomy.ts](contract/roomy.ts) shows how.
 
 **My fix for that was broken too.** Part of the budget is actually a refund. I asked for too much of it and every single call got refused. My test was green the whole time, because it only compared numbers and never asked the real thing.
 
@@ -101,7 +101,19 @@ Now every pair has its own random number and its own lock. If you do any crypto 
 
 **One organiser could make up members.** Invite two fake friends, vote with both, wait for one real person, and you know what they said. It was in my list of things I can't hide, and that was lazy, because I could stop it. Now one organiser asks for an invite and a different one says yes. It's slower for a big event, somebody has to press yes for every guest. I'd still take it.
 
-**A phone with a fast clock could never vote.** The chain takes a call that ends within an hour, but it counts from its own clock. I used the full hour, so a phone running a few minutes fast could be refused every single time. Now it's half an hour, so there's room for a wrong clock.
+**A phone with a fast clock could never vote.** The chain takes a call that ends within an hour, but it counts from its own clock. I used the full hour, so a phone running a few minutes fast could be refused every single time. Now it ends 20 to 30 minutes from now, so there's room for a wrong clock.
+
+**That same end time could give you away.** Beo pointed at this one as well. It was written down to the second, by your phone's own clock, right next to the time of the server that pays. The gap between the two is a bit different for every phone, so somebody reading the chain could sometimes recognise you from one visit to the next. In my test with 20 made up people it worked far too often. Now every call ends on a full ten minutes. I don't know how well it would have worked with real phones.
+
+**My server could have read your vote.** The page asks my server what's on the chain, and it believed every word. So a crooked server shows you three counting keys of its own, you lock your vote with those, and it reads your answer. Then it says "didn't work", the page tries again with the real keys, and you never notice. My SPEC said the server can't read a vote. It could.
+
+[Beo Halfhand](https://halfhand.dev) found that one in a peer review and proved it 4 times out of 4. Now the organisers post a vote link in the group chat, with a fingerprint of the real keys in it. If my server shows you other ones, your page refuses to vote. So never let the same server tell you something and also be the only one who can confirm it.
+
+**One wrong link and your organiser secret was gone.** Open somebody else's organiser link and it quietly replaced yours, and yours could be the only copy. Beo found that too. Now the page asks first.
+
+**The counting could open one vote, and nobody had to be a crook except my server.** I found this one while trying to be nastier than Beo. Counting is two organisers unlocking whatever is in the boxes, and their pages ask my server what's in the boxes. So a crooked server shows them boxes with your vote and two empty ones of its own. They press the button like they should, out comes 1, and that's your answer. Then it says "didn't work", and my page was so helpful that it tried again up to 6 times by itself. That's up to 6 people for one press each.
+
+Now an organiser's browser remembers the first set of sealed votes it helped with and never gives its part for another one. The server gets one try for each question instead of all of them, and after that the real count doesn't work in that browser any more, so they notice. It can still read that one vote, see [below](#what-it-cant-hide).
 
 **A space got past my server.** The page reads the chain through my server, and it should only read our own contract. My check looked for `$address`. Write `$ address` and it means the same thing, but the check didn't see it. So anyone could use up my key for their own app. Check the same text you read.
 
@@ -145,6 +157,8 @@ What I haven't done: a room full of real people, and anyone smarter than me atta
 - Everyone says yes, so everyone knows what you said. That's just maths.
 - Two organisers together can open one vote whenever they want. They get an answer and no name, but if they know when you voted they know it's yours.
 - You can prove to somebody how you voted, so it won't stop people buying votes.
+- The page still reads the member list only through my server. A crooked one can leave you out of the list it shows you, and then it knows which visitor is you, because your call is the one that doesn't come. If your page suddenly says you're not a member, ask your organisers before you try again. That one isn't fixed yet.
+- A crooked server can still trick two organisers into opening one vote for every question they count, and then the real count breaks and they know something is off. It could also show them a question nobody asked, so only count the ones you know. If you don't trust whoever runs the server, two organisers should each run their own copy of this on their own computer and count from there. Then they read the chain themselves.
 - The server that pays your fee sees your internet address. It doesn't save it, but you only have my word for that. Run your own.
 
 ## Run it
@@ -161,7 +175,7 @@ npm run typecheck && npm run test:sim
 npm run test:unit --workspace ui
 ```
 
-No blockchain needed for that, it's the quick tests: 227 on the contract and server, 65 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
+No blockchain needed for that, it's the quick tests: 235 on the contract and server, 72 on the website. For a real test network go to [docs/test-network.md](docs/test-network.md). A wallet can take hours to sync the first time, so start that and go live your life.
 
 `npm audit` will complain about 23 things, none of them high. Most come in with Midnight's own wallet packages. Don't run `npm audit fix --force`, it throws out the Midnight tool this runs on and puts in a really old one.
 
@@ -177,12 +191,13 @@ No blockchain needed for that, it's the quick tests: 227 on the contract and ser
 | `src/change-keys.ts` | two of three people can change the rules |
 | `src/test/cheat.sim.test.ts` | the cheater |
 | `src/test/tampered.sim.test.ts` | the 1,644 changes |
+| `src/test/crooked-count.sim.test.ts` | the server that reads votes during the count |
 
-## It's free
+## Can you use it?
 
-Take it, change it, sell it, put it in your own thing, you don't have to ask. It's Apache 2.0, so keep the [LICENSE](LICENSE) and [NOTICE](NOTICE) files if you share it.
+Read it, run it, attack it, learn from it, you don't have to ask for any of that. Copying it into your own project, putting it up somewhere else or handing it in as yours needs my written yes first, so message me and tell me what for. The whole thing is in [LICENSE](LICENSE), it's one page and I wrote it so you can actually read it.
 
-If you learned something from it, just mention me somewhere. I can't force you, but I'd love to see what you made.
+It was Apache 2.0 before, and whoever got it back then keeps that. The parts that came from Midnight's own template stay Apache too, they're in [NOTICE](NOTICE).
 
 Found a way to cheat? [Tell me here](SECURITY.md). Want to change something? [Read this first](CONTRIBUTING.md), it's short. And [don't be a dick](CODE_OF_CONDUCT.md).
 

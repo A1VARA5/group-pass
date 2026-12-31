@@ -33,6 +33,6 @@ Use whatever you want. But read what it gave you and run it. If I ask why a line
 
 ## The boring bit
 
-What you send goes under the same [Apache 2.0 licence](LICENSE) as the rest. Never put a real seed phrase or key in here, not even "just for a test".
+What you send stays yours. By sending it you let me use it, change it and publish it as part of this project, also if I change the [licence](LICENSE) one day. Only send what you wrote yourself, or say where it's from. Never put a real seed phrase or key in here, not even "just for a test".
 
 Found a way to cheat? Not here, go to [SECURITY.md](SECURITY.md).

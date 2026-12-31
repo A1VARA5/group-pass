@@ -22,8 +22,7 @@ export type MemberPassCircuits = keyof ImpureCircuits<unknown>;
 
 export type MemberPassProviders = MidnightProviders<any>;
 
-// How long a built transaction stays valid, in seconds (Midnight.js 5's
-// `config.ttlSeconds`).
+// How long a deploy stays valid, in seconds. Votes and check ins don't use this, see `expiry` in contract/roomy.ts.
 const TX_TTL_SECONDS = Number(process.env['MIDNIGHT_TX_TTL_SECONDS'] ?? TTL_SECONDS);
 
 /**

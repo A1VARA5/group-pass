@@ -1,4 +1,17 @@
-Group Pass
-Made by MANIFESTA, https://github.com/A1VARA5/group-pass
+Group Pass, https://github.com/A1VARA5/group-pass
+Copyright (c) 2026 MANIFESTA
+Our own parts are under the LICENSE file. The parts below are not ours alone and stay under the Apache License 2.0.
+The full text of it is in LICENSES/Apache-2.0.txt.
 
-If you share this or something made from it, keep this file.
+From mnkit, Copyright (C) Midnight Foundation, Apache License 2.0
+  The project started from its template. The setup files, compose.yml, scripts/wait-for-dust.ts and src/config.ts
+  come from there, and we changed most of them.
+  In ui/: package setup, src/midnight/contract.ts, src/midnight/providers.ts, src/midnight/private-state.ts and
+  src/providers/ came from "mnkit add ui". In src/: providers.ts and deployments.ts.
+
+PEER_REVIEW.md, by DIGIWONKA (plgprintco), Apache License 2.0
+
+From the Midnight Foundation's fee sponsoring example, Apache License 2.0
+  src/server/payer.ts started from it and was changed a lot.
+
+The packages in package.json aren't in this repo. They come with their own licences when you install them.
